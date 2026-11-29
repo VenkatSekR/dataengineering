@@ -1,0 +1,18 @@
+[
+  {
+    "id": 101,
+    "status": "active"
+  },
+  {
+    "id": 105,
+    "status": "promotion_review"
+  },
+  {
+    "id": 109,
+    "status": "active"
+  },
+  {
+    "id": 113,
+    "status": "on_leave"
+  }
+]

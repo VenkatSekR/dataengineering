@@ -1,0 +1,34 @@
+1. Reading and writing data
+Must know
+pd.read_csv(), pd.read_json(), pd.read_excel(), df.to_csv(), df.to_json()
+Learn file paths, column selection, data types, encodings and chunked CSV reading.
+
+02. Inspecting DataFrames
+df.head(), df.tail(), df.shape, df.columns, df.dtypes, df.info(), df.describe()
+These help you understand unfamiliar datasets quickly.
+
+03. Filtering and selecting
+df[condition], df.loc[], df.iloc[], df[["col1", "col2"]]
+Combine conditions using &, | and parentheses. This is fundamental transformation logic.
+
+04. Data cleaning and validation
+dropna(), fillna(), drop_duplicates(), astype(), pd.to_numeric(), isna()
+Handle missing fields, duplicates, invalid data types and business-rule violations.
+
+05. Joins and combining datasets
+Must know
+merge(), join(), concat()
+Understand inner, left, right and outer joins, unmatched records, duplicate keys and join cardinality.
+
+06. Aggregations and grouping
+Must know
+groupby(), agg(), count(), sum(), mean(), size(), nunique()
+Similar to SQL GROUP BY, aggregate functions and reporting queries.
+
+07. Dates and derived columns
+pd.to_datetime(), .dt.year, .dt.month, sort_values(), rename()
+Useful for incremental loads, date filtering and deriving business fields.
+
+08. Performance and larger datasets
+Vectorized operations, chunksize, selecting only needed columns, explicit data types and avoiding unnecessary copies.
+Know when pandas is sufficient and when database-side processing or PySpark makes more sense.

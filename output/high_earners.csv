@@ -1,0 +1,6 @@
+id,name,department,salary,city,country,experience,bonus,status
+103,Arun,IT,92000,Bangalore,India,5,9200.0,not_specified
+105,Karthik,IT,105000,Pune,India,7,10500.0,promotion_review
+109,Vijay,IT,98000,Hyderabad,India,5,9800.0,active
+111,Emma,IT,112000,London,UK,6,11200.0,not_specified
+112,Noah,Finance,95000,Manchester,UK,5,9500.0,not_specified
