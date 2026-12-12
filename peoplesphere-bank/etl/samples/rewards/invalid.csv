@@ -1,0 +1,2 @@
+source_party_ref,reward_event_ref,event_type,points,occurred_at
+SYNTH-PERSON-002,REW-DEMO-INVALID-POINTS,EARN,not-an-integer,2026-12-10T12:00:00Z

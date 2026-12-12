@@ -1,0 +1,2 @@
+source_party_ref,account_ref,counterparty_account_ref,transaction_ref,entry_side,amount,currency,occurred_at
+SYNTH-PERSON-001,ACC-DEMO-ALICE-CHK,ACC-DEMO-ALICE-SAV,TXN-DEMO-INVALID-AMOUNT,D,not-a-number,USD,2026-12-10T15:00:00Z

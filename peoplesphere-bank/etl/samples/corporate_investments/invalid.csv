@@ -1,0 +1,2 @@
+source_party_ref,portfolio_ref,instrument_symbol,instrument_type,side_code,quantity,execution_price,trade_ref,occurred_at
+SYNTH-CORP-001,PORT-DEMO-001,SYNTH,EQUITY,B,-1.000000,100.25000000,TRADE-DEMO-INVALID-QUANTITY,2026-12-05T10:06:00Z
