@@ -15,7 +15,7 @@ def main() -> None:
     password = config.get("ORACLE_PASSWORD")
     if not password:
         raise SystemExit("ORACLE_PASSWORD is missing from people-atlas/.env")
-    seed_sql = (PROJECT_ROOT / "database" / "sql" / "seed_global_million.sql").read_text()
+    seed_sql = (PROJECT_ROOT / "database" / "sql" / "seed_global_10k.sql").read_text()
     sql = f'''SET DEFINE OFF
 SET FEEDBACK ON
 SET TIMING ON

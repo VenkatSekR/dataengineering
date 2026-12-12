@@ -7,7 +7,7 @@ People Atlas is the React + Python + Oracle employee directory. The Python API s
 - React, Vite, and CSS for the frontend (`frontend/`)
 - Python, FastAPI, and `python-oracledb` for the API (`backend/`)
 - Oracle Database Free for employee and department data (`database/sql/`)
-- Python setup scripts for the local Oracle container and million-row seed (`backend/scripts/`, `database/scripts/`)
+- Python setup scripts for the local Oracle container and 10,000-row dataset (`backend/scripts/`, `database/scripts/`)
 
 ## Run the app
 
@@ -32,13 +32,19 @@ cd people-atlas
 python backend/scripts/init_oracle.py
 ```
 
-To load the optional million-row dataset once after schema setup:
+To load the 10,000-row dataset once after schema setup:
 
 ```bash
-python database/scripts/seed_million.py
+python database/scripts/seed_10k.py
 ```
 
-The seed operation is intended to run once; it is not a repeatable migration. The setup scripts expect the local Colima Docker context and an Oracle container named `oracle-free`.
+The seed operation creates 10,000 employees total, including the 25 classic sample employees. To shrink an existing larger dataset while keeping those classic sample employees, run:
+
+```bash
+python database/scripts/resize_to_10k.py
+```
+
+The resize script removes employees beyond the first 10,000 and clears manager references to rows it removes. The setup scripts expect the local Colima Docker context and an Oracle container named `oracle-free`.
 
 ## API routes
 

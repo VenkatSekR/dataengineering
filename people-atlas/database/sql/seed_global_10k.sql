@@ -1,5 +1,5 @@
 -- Run once as PEOPLE_APP against FREEPDB1 after classic_schema.sql.
--- Expands the sample organization to 24 worldwide hubs and exactly 1,000,000 employees.
+-- Expands the sample organization to 24 worldwide hubs and exactly 10,000 employees.
 -- The generated employees are synthetic; all email addresses use the reserved example.com domain.
 SET DEFINE OFF
 
@@ -48,7 +48,7 @@ SELECT
   CASE WHEN MOD(LEVEL, 12) = 5 THEN 0.10 WHEN MOD(LEVEL, 12) = 6 THEN 0.05 ELSE NULL END,
   100 + MOD(LEVEL, 25),
   10 + 10 * MOD(LEVEL, 24)
-FROM dual CROSS JOIN (SELECT 1000000 - COUNT(*) AS rows_to_make FROM employees) seed_total
+FROM dual CROSS JOIN (SELECT GREATEST(10000 - COUNT(*), 0) AS rows_to_make FROM employees) seed_total
 CONNECT BY LEVEL <= seed_total.rows_to_make;
 
 CREATE INDEX employees_department_ix ON employees(department_id);
@@ -58,5 +58,5 @@ CREATE INDEX employees_hire_date_ix ON employees(hire_date);
 CREATE INDEX employees_job_id_ix ON employees(job_id);
 COMMIT;
 
--- Expected result: 1,000,000 employees across 24 departments and global hubs.
+-- Expected result: 10,000 employees across 24 departments and global hubs.
 SELECT COUNT(*) AS employee_count FROM employees;
