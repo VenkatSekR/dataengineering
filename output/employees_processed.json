@@ -1,0 +1,145 @@
+[
+  {
+    "id": 101,
+    "name": "Ravi",
+    "department": "IT",
+    "salary": 85000,
+    "city": "Bangalore",
+    "country": "India",
+    "experience": 4,
+    "bonus": 8500.0,
+    "status": "active"
+  },
+  {
+    "id": 102,
+    "name": "Priya",
+    "department": "HR",
+    "salary": 65000,
+    "city": "Chennai",
+    "country": "India",
+    "experience": 3,
+    "bonus": 6500.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 103,
+    "name": "Arun",
+    "department": "IT",
+    "salary": 92000,
+    "city": "Bangalore",
+    "country": "India",
+    "experience": 5,
+    "bonus": 9200.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 104,
+    "name": "Meena",
+    "department": "Finance",
+    "salary": 78000,
+    "city": "Hyderabad",
+    "country": "India",
+    "experience": 4,
+    "bonus": 7800.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 105,
+    "name": "Karthik",
+    "department": "IT",
+    "salary": 105000,
+    "city": "Pune",
+    "country": "India",
+    "experience": 7,
+    "bonus": 10500.0,
+    "status": "promotion_review"
+  },
+  {
+    "id": 106,
+    "name": "Divya",
+    "department": "Marketing",
+    "salary": 72000,
+    "city": "Chennai",
+    "country": "India",
+    "experience": 3,
+    "bonus": 7200.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 107,
+    "name": "Suresh",
+    "department": "Finance",
+    "salary": 88000,
+    "city": "Bangalore",
+    "country": "India",
+    "experience": 6,
+    "bonus": 8800.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 108,
+    "name": "Anjali",
+    "department": "HR",
+    "salary": 70000,
+    "city": "Mumbai",
+    "country": "India",
+    "experience": 4,
+    "bonus": 7000.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 109,
+    "name": "Vijay",
+    "department": "IT",
+    "salary": 98000,
+    "city": "Hyderabad",
+    "country": "India",
+    "experience": 5,
+    "bonus": 9800.0,
+    "status": "active"
+  },
+  {
+    "id": 110,
+    "name": "Nisha",
+    "department": "Marketing",
+    "salary": 76000,
+    "city": "Pune",
+    "country": "India",
+    "experience": 4,
+    "bonus": 7600.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 111,
+    "name": "Emma",
+    "department": "IT",
+    "salary": 112000,
+    "city": "London",
+    "country": "UK",
+    "experience": 6,
+    "bonus": 11200.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 112,
+    "name": "Noah",
+    "department": "Finance",
+    "salary": 95000,
+    "city": "Manchester",
+    "country": "UK",
+    "experience": 5,
+    "bonus": 9500.0,
+    "status": "not_specified"
+  },
+  {
+    "id": 113,
+    "name": "Olivia",
+    "department": "HR",
+    "salary": 89000,
+    "city": "New York",
+    "country": "USA",
+    "experience": 4,
+    "bonus": 8900.0,
+    "status": "on_leave"
+  }
+]

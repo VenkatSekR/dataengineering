@@ -1,0 +1,14 @@
+id,name,department,salary,city,country,experience,bonus,status
+101,Ravi,IT,85000,Bangalore,India,4,8500.0,active
+102,Priya,HR,65000,Chennai,India,3,6500.0,not_specified
+103,Arun,IT,92000,Bangalore,India,5,9200.0,not_specified
+104,Meena,Finance,78000,Hyderabad,India,4,7800.0,not_specified
+105,Karthik,IT,105000,Pune,India,7,10500.0,promotion_review
+106,Divya,Marketing,72000,Chennai,India,3,7200.0,not_specified
+107,Suresh,Finance,88000,Bangalore,India,6,8800.0,not_specified
+108,Anjali,HR,70000,Mumbai,India,4,7000.0,not_specified
+109,Vijay,IT,98000,Hyderabad,India,5,9800.0,active
+110,Nisha,Marketing,76000,Pune,India,4,7600.0,not_specified
+111,Emma,IT,112000,London,UK,6,11200.0,not_specified
+112,Noah,Finance,95000,Manchester,UK,5,9500.0,not_specified
+113,Olivia,HR,89000,New York,USA,4,8900.0,on_leave

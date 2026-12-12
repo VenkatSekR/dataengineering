@@ -1,0 +1,51 @@
+employee_id,first_name,last_name,department,designation,salary,city,hire_date
+1,Rahul,Sharma,IT,Software Engineer,78000,Bangalore,2019-06-10
+2,Priya,Menon,Finance,Accountant,62000,Chennai,2020-01-14
+3,Arjun,Patel,HR,HR Manager,91000,Mumbai,2018-10-22
+4,Neha,Kaur,Marketing,Brand Executive,54000,Delhi,2021-04-12
+5,Varun,Joshi,IT,Data Engineer,98000,Hyderabad,2019-09-09
+6,Anjali,Nair,IT,Software Engineer,75000,Kochi,2020-07-18
+7,Karan,Singh,Operations,Operations Analyst,69000,Pune,2021-12-03
+8,Meera,Desai,Finance,Senior Accountant,88000,Ahmedabad,2018-03-15
+9,Ravi,Krishnan,IT,DevOps Engineer,95000,Bangalore,2019-11-28
+10,Shruti,Bhatt,Sales,Sales Executive,52000,Chennai,2022-01-10
+11,Amit,Verma,IT,Data Analyst,85000,Mumbai,2019-05-05
+12,Sanjana,Iyer,Marketing,Digital Marketer,62000,Bangalore,2020-08-25
+13,Deepak,Naidu,HR,Recruiter,61000,Hyderabad,2021-02-13
+14,Leena,Kapoor,Finance,Financial Analyst,72000,Pune,2020-09-09
+15,Manoj,Pillai,Operations,Operations Manager,98000,Chennai,2018-07-01
+16,Kavya,Shah,IT,Backend Developer,88000,Delhi,2019-12-22
+17,Rohit,Gupta,Sales,Sales Manager,94000,Mumbai,2017-06-30
+18,Simran,Kumar,Marketing,Content Strategist,67000,Bangalore,2021-03-14
+19,Nikhil,Thomas,IT,ETL Developer,97000,Hyderabad,2019-05-21
+20,Anita,Dubey,Finance,Tax Consultant,81000,Delhi,2020-04-16
+21,Vivek,Rao,IT,Cloud Engineer,100000,Pune,2018-11-12
+22,Sneha,Krishnan,HR,Employee Relations,71000,Bangalore,2019-08-25
+23,Rajesh,Mehta,Sales,Account Manager,88000,Ahmedabad,2017-02-17
+24,Tanya,Ahuja,Marketing,Marketing Manager,95000,Mumbai,2018-09-09
+25,Arvind,Nair,IT,Database Administrator,102000,Hyderabad,2017-04-04
+26,Divya,Chopra,Finance,Auditor,77000,Chennai,2019-01-15
+27,Suresh,Das,IT,System Administrator,83000,Delhi,2020-06-11
+28,Pooja,Reddy,Operations,Logistics Coordinator,69000,Bangalore,2021-07-08
+29,Harish,Patil,IT,Frontend Developer,87000,Pune,2019-10-28
+30,Nisha,Varma,Finance,Accounts Executive,60000,Mumbai,2020-03-19
+31,Ajay,Menon,IT,Software Engineer,78000,Chennai,2021-01-11
+32,Charu,Joshi,HR,HR Executive,65000,Bangalore,2021-02-25
+33,Vikram,Shetty,IT,DevOps Engineer,94000,Hyderabad,2019-11-19
+34,Rachita,Bansal,Marketing,SEO Specialist,64000,Delhi,2020-05-10
+35,Gaurav,Kulkarni,IT,Data Engineer,98000,Pune,2018-10-02
+36,Reema,Nair,Sales,Account Executive,72000,Bangalore,2021-03-30
+37,Siddharth,Pillai,Finance,Financial Analyst,80000,Chennai,2019-07-20
+38,Ishita,Das,IT,Data Scientist,120000,Mumbai,2022-04-15
+39,Abhinav,Chatterjee,Operations,Operations Analyst,69000,Delhi,2020-08-28
+40,Ananya,Sen,HR,HRBP,87000,Kolkata,2019-12-12
+41,Manish,Kaur,IT,Cloud Engineer,98000,Pune,2018-06-11
+42,Kriti,Raj,Finance,Tax Consultant,77000,Delhi,2020-07-21
+43,Dev,Sharma,Marketing,Marketing Associate,61000,Bangalore,2021-05-03
+44,Diya,Gupta,Sales,Sales Executive,55000,Mumbai,2021-11-29
+45,Kiran,Reddy,IT,ETL Developer,97000,Hyderabad,2019-03-09
+46,Swati,Menon,Operations,Supply Chain Analyst,83000,Chennai,2020-09-14
+47,Aditya,Kapoor,IT,Backend Developer,89000,Delhi,2019-10-01
+48,Shreya,Pandey,Finance,Auditor,79000,Bangalore,2018-12-16
+49,Sameer,Rao,IT,Database Administrator,104000,Pune,2018-02-22
+50,Riya,Iyer,HR,Recruiter,65000,Chennai,2021-04-07

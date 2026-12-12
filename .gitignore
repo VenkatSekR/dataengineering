@@ -1,0 +1,6 @@
+.DS_Store
+.vite/
+.venv/
+node_modules/
+dist/
+.env
