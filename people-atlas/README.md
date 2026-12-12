@@ -11,27 +11,13 @@ People Atlas is the React + Python + Oracle employee directory. The Python API s
 
 ## Run the app
 
-Start the existing Oracle Free container if it is stopped. Then open two terminals.
-
-### Terminal 1: Python API
+From this directory, run:
 
 ```bash
-cd people-atlas/backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --port 8000
+./run.sh
 ```
 
-### Terminal 2: React frontend
-
-```bash
-cd people-atlas/frontend
-npm install
-npm run dev
-```
-
-Open <http://127.0.0.1:5173>. Vite forwards `/api` calls to the FastAPI server at port 8000. The API has interactive documentation at <http://127.0.0.1:8000/docs>.
+The script toggles the app: it starts Colima, the `oracle-free` container, the Python API, and React when they are stopped; run it again to stop the app servers and Oracle container. Colima remains running. Open <http://127.0.0.1:5173>; API docs are at <http://127.0.0.1:8000/docs>. Logs and process IDs are stored in the ignored `.run/` folder.
 
 If Oracle is unavailable or credentials are absent, the API uses a small in-memory HR sample so the interface can still be explored. Sample changes reset when the API restarts.
 
