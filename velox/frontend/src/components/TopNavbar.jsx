@@ -54,6 +54,17 @@ const DEFAULT_NSE_CATALOG = [
   { symbol: 'ADANIENT.NS', short: 'ADANIENT', name: 'Adani Enterprises Ltd' },
   { symbol: 'TRENT.NS', short: 'TRENT', name: 'Trent Ltd' },
   { symbol: 'HAL.NS', short: 'HAL', name: 'Hindustan Aeronautics Ltd' },
+  { symbol: 'ZOMATO.NS', short: 'ZOMATO', name: 'Zomato / Eternal Ltd' },
+  { symbol: 'ATHERENERG.NS', short: 'ATHERENERG', name: 'Ather Energy Ltd' },
+  { symbol: 'OLAELEC.NS', short: 'OLAELEC', name: 'Ola Electric Mobility Ltd' },
+  { symbol: 'SWIGGY.NS', short: 'SWIGGY', name: 'Swiggy Ltd' },
+  { symbol: 'PAYTM.NS', short: 'PAYTM', name: 'One 97 Communications Ltd' },
+  { symbol: 'IRCTC.NS', short: 'IRCTC', name: 'IRCTC Ltd' },
+  { symbol: 'INDIGO.NS', short: 'INDIGO', name: 'InterGlobe Aviation Ltd' },
+  { symbol: 'JIOFIN.NS', short: 'JIOFIN', name: 'Jio Financial Services Ltd' },
+  { symbol: 'SUZLON.NS', short: 'SUZLON', name: 'Suzlon Energy Ltd' },
+  { symbol: 'BEL.NS', short: 'BEL', name: 'Bharat Electronics Ltd' },
+  { symbol: 'TATAPOWER.NS', short: 'TATAPOWER', name: 'Tata Power Co Ltd' },
 ];
 
 export default function TopNavbar({
@@ -109,13 +120,41 @@ export default function TopNavbar({
 
     const normalized = q.includes('.') || q.startsWith('^') ? q : `${q}.NS`;
     const hasExact = localMatches.some((item) => item.symbol === normalized);
-    const instant = hasExact
-      ? localMatches
-      : [
-          ...localMatches,
-          { symbol: normalized, short: shortTicker(normalized), name: `NSE: ${normalized}` },
-        ];
+    const instant =
+      localMatches.length > 0 || hasExact
+        ? localMatches
+        : [
+            {
+              symbol: normalized,
+              short: shortTicker(normalized),
+              name: `Search NSE: ${normalized}`,
+              isFallback: true,
+            },
+          ];
     setSearchResults(instant.slice(0, 8));
+
+    if (q.length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, {
+          credentials: 'same-origin',
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.results) && data.results.length > 0) {
+          setSearchResults(data.results.slice(0, 8));
+        }
+      } catch {
+        // Ignore abort / transient errors
+      }
+    }, 160);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query]);
 
   const handleSelect = (symbol) => {
@@ -124,14 +163,33 @@ export default function TopNavbar({
     setDropdownOpen(false);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const raw = query.trim().toUpperCase();
     if (!raw) return;
-    if (searchResults.length > 0) {
-      handleSelect(searchResults[0].symbol);
+
+    const top = searchResults[0];
+    if (top && !top.isFallback) {
+      handleSelect(top.symbol);
       return;
     }
+
+    // Resolve real NSE symbol (e.g. "ather" -> "ATHERENERG.NS") before selecting
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(raw)}`, {
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.results) && data.results.length > 0) {
+          handleSelect(data.results[0].symbol);
+          return;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+
     const normalized = raw.includes('.') || raw.startsWith('^') ? raw : `${raw}.NS`;
     handleSelect(normalized);
   };

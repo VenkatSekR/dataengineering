@@ -76,6 +76,16 @@ POPULAR_NSE_UNIVERSE = PRESET_STOCKS + [
     {"symbol": "TRENT.NS", "short": "TRENT", "name": "Trent Ltd"},
     {"symbol": "HAL.NS", "short": "HAL", "name": "Hindustan Aeronautics Ltd"},
     {"symbol": "ZOMATO.NS", "short": "ZOMATO", "name": "Zomato / Eternal Ltd"},
+    {"symbol": "ATHERENERG.NS", "short": "ATHERENERG", "name": "Ather Energy Ltd"},
+    {"symbol": "OLAELEC.NS", "short": "OLAELEC", "name": "Ola Electric Mobility Ltd"},
+    {"symbol": "SWIGGY.NS", "short": "SWIGGY", "name": "Swiggy Ltd"},
+    {"symbol": "PAYTM.NS", "short": "PAYTM", "name": "One 97 Communications Ltd"},
+    {"symbol": "IRCTC.NS", "short": "IRCTC", "name": "IRCTC Ltd"},
+    {"symbol": "INDIGO.NS", "short": "INDIGO", "name": "InterGlobe Aviation Ltd"},
+    {"symbol": "JIOFIN.NS", "short": "JIOFIN", "name": "Jio Financial Services Ltd"},
+    {"symbol": "SUZLON.NS", "short": "SUZLON", "name": "Suzlon Energy Ltd"},
+    {"symbol": "BEL.NS", "short": "BEL", "name": "Bharat Electronics Ltd"},
+    {"symbol": "TATAPOWER.NS", "short": "TATAPOWER", "name": "Tata Power Co Ltd"},
 ]
 
 SYMBOL_NAME_MAP = {item["symbol"]: item["name"] for item in POPULAR_NSE_UNIVERSE}
@@ -133,6 +143,9 @@ class MarketDataService:
         )
         self._history_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(
             maxsize=512, ttl=CACHE_TTL_SECONDS
+        )
+        self._search_cache: TTLCache[str, list[dict[str, str]]] = TTLCache(
+            maxsize=256, ttl=300
         )
         # Fallback stale cache so temporary Yahoo timeouts/closures never crash the UI
         self._stale_quotes: dict[str, dict[str, Any]] = {}
@@ -398,10 +411,52 @@ class MarketDataService:
                     return {**stale, "cached": True, "stale": True}
             raise ValueError(f"Unable to load chart history for {symbol}.")
 
+    def _search_yahoo_sync(self, query: str) -> list[dict[str, str]]:
+        try:
+            search = yf.Search(
+                query,
+                max_results=12,
+                news_count=0,
+                lists_count=0,
+                enable_fuzzy_query=True,
+                timeout=4.0,
+            )
+            quotes = getattr(search, "quotes", None) or []
+            nse_items: list[dict[str, str]] = []
+            bse_items: list[dict[str, str]] = []
+            for item in quotes:
+                sym = str(item.get("symbol") or "").upper()
+                if not sym.endswith((".NS", ".BO")):
+                    continue
+                name = str(
+                    item.get("shortname")
+                    or item.get("longname")
+                    or sym.replace(".NS", "").replace(".BO", "")
+                )
+                entry = {
+                    "symbol": sym,
+                    "short": sym.replace(".NS", "").replace(".BO", ""),
+                    "name": name,
+                }
+                SYMBOL_NAME_MAP.setdefault(sym, name)
+                if sym.endswith(".NS"):
+                    nse_items.append(entry)
+                else:
+                    bse_items.append(entry)
+            return nse_items + bse_items
+        except Exception as exc:
+            logger.debug("Yahoo search failed for %s: %s", query, exc)
+            return []
+
     def search_symbols(self, query: str) -> list[dict[str, str]]:
         q = query.strip().upper()
         if not q:
             return POPULAR_NSE_UNIVERSE[:8]
+
+        with self._lock:
+            cached = self._search_cache.get(q)
+            if cached is not None:
+                return cached
 
         matches: list[dict[str, str]] = []
         seen: set[str] = set()
@@ -410,16 +465,31 @@ class MarketDataService:
                 matches.append(item)
                 seen.add(item["symbol"])
 
-        normalized = normalize_nse_symbol(q)
-        if normalized not in seen and len(q) >= 2:
+        # Query Yahoo Finance live search for any unlisted/new NSE stocks (e.g., ATHER, SWIGGY, MRF)
+        if len(q) >= 2 and len(matches) < 5:
+            try:
+                remote = self._executor.submit(self._search_yahoo_sync, q).result(timeout=4.5)
+                for item in remote:
+                    if item["symbol"] not in seen:
+                        matches.append(item)
+                        seen.add(item["symbol"])
+            except Exception:
+                pass
+
+        if not matches and len(q) >= 2:
+            normalized = normalize_nse_symbol(q)
             matches.append(
                 {
                     "symbol": normalized,
-                    "short": normalized.replace(".NS", ""),
+                    "short": normalized.replace(".NS", "").replace(".BO", ""),
                     "name": f"NSE: {normalized}",
                 }
             )
-        return matches[:10]
+
+        result = matches[:10]
+        with self._lock:
+            self._search_cache[q] = result
+        return result
 
     def warm_presets(self) -> None:
         """Warm cache in background at startup so initial clicks are instantaneous."""
