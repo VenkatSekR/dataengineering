@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Ensure Homebrew binaries (cloudflared, node, npm) are found from macOS Shortcuts.app
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
 VELOX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$VELOX_DIR/.." && pwd)"
 RUNTIME_DIR="$VELOX_DIR/.runtime"
@@ -182,6 +185,13 @@ case "${1:-}" in
   build)
     build_frontend
     ;;
+  toggle)
+    if is_running "$SERVER_PID_FILE"; then
+      stop_all
+    else
+      start_server
+    fi
+    ;;
   *)
     echo "Velox Paper Trading Terminal"
     echo ""
@@ -191,6 +201,7 @@ case "${1:-}" in
     echo "  start    Start Velox locally (Mac + iPhone Wi-Fi)"
     echo "  tunnel   Start Velox + Cloudflare HTTPS tunnel (Mac & iPhone anywhere)"
     echo "  stop     Stop Velox server and Cloudflare tunnel"
+    echo "  toggle   Start if stopped, or stop if already running"
     echo "  restart  Restart Velox server"
     echo "  status   Show running status and active URLs"
     echo "  build    Rebuild the frontend production bundle"
