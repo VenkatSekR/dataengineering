@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import HoldingsTabs from './components/HoldingsTabs';
 import LockScreen from './components/LockScreen';
+import PortfolioView from './components/PortfolioView';
 import ResetModal from './components/ResetModal';
 import TopNavbar from './components/TopNavbar';
 import TradePanel from './components/TradePanel';
@@ -53,6 +54,7 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
 
+  const [activePage, setActivePage] = useState('terminal'); // 'terminal' | 'portfolio'
   const [activeSymbol, setActiveSymbol] = useState('RELIANCE.NS');
   const [timeframe, setTimeframe] = useState('1M');
 
@@ -253,6 +255,7 @@ export default function App() {
     const normalized = nextSymbol.trim().toUpperCase();
     if (!normalized) return;
     setActiveSymbol(normalized);
+    setActivePage('terminal');
   }, []);
 
   const currentPosition = useMemo(() => {
@@ -413,6 +416,8 @@ export default function App() {
     <div className="velox-bg min-h-screen w-full text-slate-900">
       <div className="safe-area-shell mx-auto flex max-w-[1600px] flex-col gap-3.5 sm:gap-4">
         <TopNavbar
+          activePage={activePage}
+          onChangePage={setActivePage}
           presets={presets}
           activeSymbol={activeSymbol}
           onSelectSymbol={handleSelectSymbol}
@@ -423,40 +428,51 @@ export default function App() {
           lastSyncedAt={lastSyncedAt}
         />
 
-        {/* Main Workspace: Chart (Left/Center) + Trade Execution (Right) */}
-        <main className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-8 xl:col-span-9">
-            <TradingChart
-              symbol={activeSymbol}
-              quote={activeQuote}
-              candles={activeCandles}
-              timeframe={timeframe}
-              onTimeframeChange={setTimeframe}
-              position={currentPosition}
-              marketClock={marketClock}
-              isRefreshing={isRefreshing}
-            />
-          </div>
+        {activePage === 'portfolio' ? (
+          <PortfolioView
+            portfolio={portfolio}
+            onSelectStockInTerminal={handleSelectSymbol}
+            onOpenReset={() => setResetOpen(true)}
+          />
+        ) : (
+          <>
+            {/* Main Workspace: Chart (Left/Center) + Trade Execution (Right) */}
+            <main className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-12">
+              <div className="lg:col-span-8 xl:col-span-9">
+                <TradingChart
+                  symbol={activeSymbol}
+                  quote={activeQuote}
+                  candles={activeCandles}
+                  timeframe={timeframe}
+                  onTimeframeChange={setTimeframe}
+                  position={currentPosition}
+                  marketClock={marketClock}
+                  isRefreshing={isRefreshing}
+                />
+              </div>
 
-          <div className="lg:col-span-4 xl:col-span-3">
-            <TradePanel
-              symbol={activeSymbol}
-              quote={activeQuote}
-              cashBalance={portfolio.cash_balance}
-              position={currentPosition}
-              marketClock={marketClock}
-              onExecuteTrade={handleExecuteTrade}
-            />
-          </div>
-        </main>
+              <div className="lg:col-span-4 xl:col-span-3">
+                <TradePanel
+                  symbol={activeSymbol}
+                  quote={activeQuote}
+                  cashBalance={portfolio.cash_balance}
+                  position={currentPosition}
+                  marketClock={marketClock}
+                  onExecuteTrade={handleExecuteTrade}
+                />
+              </div>
+            </main>
 
-        {/* Bottom Holdings & Order History Tabs */}
-        <HoldingsTabs
-          positions={portfolio.positions}
-          orders={portfolio.orders}
-          activeSymbol={activeSymbol}
-          onSelectSymbol={handleSelectSymbol}
-        />
+            {/* Bottom Holdings & Order History Tabs */}
+            <HoldingsTabs
+              positions={portfolio.positions}
+              orders={portfolio.orders}
+              activeSymbol={activeSymbol}
+              onSelectSymbol={handleSelectSymbol}
+              onOpenPortfolio={() => setActivePage('portfolio')}
+            />
+          </>
+        )}
       </div>
 
       <ResetModal

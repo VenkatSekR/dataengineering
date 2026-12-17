@@ -24,7 +24,8 @@ velox/
 │       └── components/
 │           ├── MotionPrimitives.jsx  # Magnetic, tilt, squash, glide, hold-to-confirm, morph
 │           ├── LockScreen.jsx        # PIN unlock screen
-│           ├── TopNavbar.jsx         # Expanding search, preset glide pills, account menu
+│           ├── TopNavbar.jsx         # Terminal/Portfolio switcher, expanding search, glide pills
+│           ├── PortfolioView.jsx     # Full simulation equity curve, allocation, scorecard & CSV export
 │           ├── TradingChart.jsx      # Lightweight Charts + Avg Buy line + skeleton handoff
 │           ├── TradePanel.jsx        # Buy/Sell ticket with live/closing price validation
 │           ├── HoldingsTabs.jsx      # Active Holdings & Order History tables

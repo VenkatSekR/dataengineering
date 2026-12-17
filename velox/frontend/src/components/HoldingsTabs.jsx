@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { History, Layers } from 'lucide-react';
+import { ArrowRight, History, Layers } from 'lucide-react';
 import { SquashSegmentedControl } from './MotionPrimitives';
 import {
   formatINR,
@@ -13,6 +13,7 @@ export default function HoldingsTabs({
   orders = [],
   activeSymbol,
   onSelectSymbol,
+  onOpenPortfolio,
 }) {
   const [tab, setTab] = useState('holdings'); // 'holdings' | 'history'
 
@@ -37,11 +38,23 @@ export default function HoldingsTabs({
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-900/[0.07]">
         <SquashSegmentedControl options={tabOptions} value={tab} onChange={setTab} />
 
-        <span className="text-[11px] text-slate-500">
-          {tab === 'holdings'
-            ? 'Tap any holding row to focus its chart'
-            : 'Saved locally to portfolio.json'}
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="hidden sm:inline text-[11px] text-slate-500">
+            {tab === 'holdings'
+              ? 'Tap any holding row to focus its chart'
+              : 'Saved locally to portfolio.json'}
+          </span>
+          {onOpenPortfolio && (
+            <button
+              type="button"
+              onClick={onOpenPortfolio}
+              className="glass-pill flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800"
+            >
+              <span>Full Portfolio &amp; Simulation</span>
+              <ArrowRight className="h-3.5 w-3.5 text-emerald-600" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Tab Content */}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
@@ -109,23 +110,196 @@ def enrich_portfolio(snapshot: dict, market_service: MarketDataService) -> dict:
         )
 
     enriched_positions.sort(key=lambda item: item["market_value"], reverse=True)
+    starting_balance = round(float(snapshot["starting_balance"]), 2)
     cash_balance = round(float(snapshot["cash_balance"]), 2)
     invested_value = round(invested_value, 2)
     market_value = round(market_value, 2)
+    total_equity = round(cash_balance + market_value, 2)
     unrealized_pnl_total = round(market_value - invested_value, 2)
     unrealized_pnl_pct_total = (
         round((unrealized_pnl_total / invested_value) * 100, 2) if invested_value > 0 else 0.0
     )
 
+    orders = snapshot.get("orders", [])
+    simulation = _compute_simulation_analytics(
+        starting_balance=starting_balance,
+        cash_balance=cash_balance,
+        market_value=market_value,
+        total_equity=total_equity,
+        unrealized_pnl=unrealized_pnl_total,
+        enriched_positions=enriched_positions,
+        orders=orders,
+    )
+
     return {
-        "starting_balance": round(float(snapshot["starting_balance"]), 2),
+        "starting_balance": starting_balance,
         "cash_balance": cash_balance,
         "invested_value": invested_value,
         "market_value": market_value,
-        "total_equity": round(cash_balance + market_value, 2),
+        "total_equity": total_equity,
         "unrealized_pnl": unrealized_pnl_total,
         "unrealized_pnl_pct": unrealized_pnl_pct_total,
         "positions": enriched_positions,
-        "orders": snapshot.get("orders", []),
+        "orders": orders,
+        "simulation": simulation,
         "updated_at": snapshot.get("updated_at"),
+    }
+
+
+def _parse_iso_ts(raw: str | None, fallback: int) -> int:
+    if not raw:
+        return fallback
+    try:
+        return int(datetime.fromisoformat(raw).timestamp())
+    except ValueError:
+        return fallback
+
+
+def _compute_simulation_analytics(
+    *,
+    starting_balance: float,
+    cash_balance: float,
+    market_value: float,
+    total_equity: float,
+    unrealized_pnl: float,
+    enriched_positions: list[dict],
+    orders: list[dict],
+) -> dict:
+    buy_orders = 0
+    sell_orders = 0
+    total_turnover = 0.0
+    realized_pnl_total = 0.0
+    closed_pnls: list[dict] = []
+
+    for ord_item in orders:
+        side = ord_item.get("side")
+        total_turnover += float(ord_item.get("total") or 0.0)
+        if side == "BUY":
+            buy_orders += 1
+        elif side == "SELL":
+            sell_orders += 1
+            rpnl = ord_item.get("realized_pnl")
+            if rpnl is not None:
+                val = float(rpnl)
+                realized_pnl_total += val
+                closed_pnls.append(
+                    {
+                        "ticker": ord_item.get("ticker", ""),
+                        "realized_pnl": round(val, 2),
+                        "timestamp": ord_item.get("timestamp", ""),
+                    }
+                )
+
+    winning_trades = sum(1 for c in closed_pnls if c["realized_pnl"] > 0)
+    losing_trades = sum(1 for c in closed_pnls if c["realized_pnl"] < 0)
+    closed_count = len(closed_pnls)
+    win_rate_pct = round((winning_trades / closed_count) * 100, 1) if closed_count > 0 else 0.0
+
+    best_trade = max(closed_pnls, key=lambda c: c["realized_pnl"]) if closed_pnls else None
+    worst_trade = min(closed_pnls, key=lambda c: c["realized_pnl"]) if closed_pnls else None
+
+    total_return = round(total_equity - starting_balance, 2)
+    total_return_pct = (
+        round((total_return / starting_balance) * 100, 2) if starting_balance > 0 else 0.0
+    )
+
+    # Allocation breakdown (holdings + cash reserve)
+    allocation = []
+    for pos in enriched_positions:
+        val = float(pos["market_value"])
+        pct = round((val / total_equity) * 100, 1) if total_equity > 0 else 0.0
+        allocation.append(
+            {
+                "label": pos["ticker"].replace(".NS", ""),
+                "ticker": pos["ticker"],
+                "value": round(val, 2),
+                "pct": pct,
+                "pnl": pos["unrealized_pnl"],
+                "pnl_pct": pos["unrealized_pnl_pct"],
+                "is_cash": False,
+            }
+        )
+    if cash_balance > 0 or not allocation:
+        cash_pct = round((cash_balance / total_equity) * 100, 1) if total_equity > 0 else 100.0
+        allocation.append(
+            {
+                "label": "Cash Reserve",
+                "ticker": None,
+                "value": round(cash_balance, 2),
+                "pct": cash_pct,
+                "pnl": 0.0,
+                "pnl_pct": 0.0,
+                "is_cash": True,
+            }
+        )
+
+    # Chronological equity curve reconstruction
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    equity_curve: list[dict] = []
+    chronological = list(reversed(orders))
+
+    if chronological:
+        first_ts = _parse_iso_ts(chronological[0].get("timestamp"), now_ts - 60)
+        start_ts = min(first_ts - 60, now_ts - 120)
+        equity_curve.append({"time": start_ts, "value": round(starting_balance, 2)})
+
+        running_cash = starting_balance
+        held_qty: dict[str, int] = {}
+        last_price: dict[str, float] = {}
+        prev_ts = start_ts
+
+        for ord_item in chronological:
+            sym = ord_item.get("ticker", "")
+            qty = int(ord_item.get("quantity") or 0)
+            px = float(ord_item.get("price") or 0.0)
+            tot = float(ord_item.get("total") or 0.0)
+            side = ord_item.get("side")
+
+            if side == "BUY":
+                running_cash -= tot
+                held_qty[sym] = held_qty.get(sym, 0) + qty
+            elif side == "SELL":
+                running_cash += tot
+                held_qty[sym] = max(0, held_qty.get(sym, 0) - qty)
+            if px > 0:
+                last_price[sym] = px
+
+            mark_to_market = sum(
+                q * last_price.get(s, 0.0) for s, q in held_qty.items() if q > 0
+            )
+            ts = _parse_iso_ts(ord_item.get("timestamp"), prev_ts + 1)
+            if ts <= prev_ts:
+                ts = prev_ts + 1
+            prev_ts = ts
+            equity_curve.append(
+                {"time": ts, "value": round(running_cash + mark_to_market, 2)}
+            )
+
+        final_ts = max(now_ts, prev_ts + 1)
+        equity_curve.append({"time": final_ts, "value": round(total_equity, 2)})
+    else:
+        equity_curve = [
+            {"time": now_ts - 3600, "value": round(starting_balance, 2)},
+            {"time": now_ts, "value": round(total_equity, 2)},
+        ]
+
+    return {
+        "starting_balance": starting_balance,
+        "total_equity": total_equity,
+        "total_return": total_return,
+        "total_return_pct": total_return_pct,
+        "realized_pnl": round(realized_pnl_total, 2),
+        "unrealized_pnl": unrealized_pnl,
+        "total_orders": len(orders),
+        "buy_orders": buy_orders,
+        "sell_orders": sell_orders,
+        "closed_trades": closed_count,
+        "winning_trades": winning_trades,
+        "losing_trades": losing_trades,
+        "win_rate_pct": win_rate_pct,
+        "total_turnover": round(total_turnover, 2),
+        "best_trade": best_trade,
+        "worst_trade": worst_trade,
+        "allocation": allocation,
+        "equity_curve": equity_curve,
     }

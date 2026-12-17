@@ -1,8 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Lock, RotateCcw, Search, Shield, Zap } from 'lucide-react';
+import {
+  CandlestickChart,
+  ChevronDown,
+  Lock,
+  PieChart,
+  RotateCcw,
+  Search,
+  Shield,
+  Zap,
+} from 'lucide-react';
 import AnimatedNumber from './AnimatedNumber';
-import { MagneticButton, TapPillGlide, VelocityTiltCard } from './MotionPrimitives';
+import {
+  MagneticButton,
+  SquashSegmentedControl,
+  TapPillGlide,
+  VelocityTiltCard,
+} from './MotionPrimitives';
 import { formatPercent, shortTicker } from '../utils/formatters';
+
+const PAGE_OPTIONS = [
+  {
+    value: 'terminal',
+    label: 'Terminal',
+    icon: <CandlestickChart className="h-3.5 w-3.5" />,
+  },
+  {
+    value: 'portfolio',
+    label: 'Portfolio',
+    icon: <PieChart className="h-3.5 w-3.5" />,
+  },
+];
 
 const DEFAULT_NSE_CATALOG = [
   { symbol: 'RELIANCE.NS', short: 'RELIANCE', name: 'Reliance Industries Ltd' },
@@ -30,6 +57,8 @@ const DEFAULT_NSE_CATALOG = [
 ];
 
 export default function TopNavbar({
+  activePage,
+  onChangePage,
   presets,
   activeSymbol,
   onSelectSymbol,
@@ -157,6 +186,15 @@ export default function TopNavbar({
               </button>
             </div>
           </div>
+
+          {/* Page Switcher: Terminal | Portfolio */}
+          <SquashSegmentedControl
+            size="sm"
+            options={PAGE_OPTIONS}
+            value={activePage}
+            onChange={onChangePage}
+            className="w-full sm:w-auto justify-center"
+          />
 
           {/* Search Expand + Origin-Aware Dropdown */}
           <div ref={searchWrapperRef} className="relative w-full sm:w-auto">
