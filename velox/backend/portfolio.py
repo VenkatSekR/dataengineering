@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import json
+import os
+import threading
+import uuid
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+IST = timezone(timedelta(hours=5, minutes=30))
+DEFAULT_STARTING_BALANCE = 100000.0
+
+
+def _now_ist_iso() -> str:
+    return datetime.now(IST).isoformat(timespec="seconds")
+
+
+class PortfolioStore:
+    """In-memory portfolio state synced atomically to local portfolio.json on writes."""
+
+    def __init__(self, file_path: str | Path | None = None) -> None:
+        self._lock = threading.RLock()
+        self._path = Path(file_path) if file_path else Path(__file__).resolve().parent / "portfolio.json"
+        self._data: dict[str, Any] = self._load_or_init()
+
+    def _default_state(self, starting_balance: float = DEFAULT_STARTING_BALANCE) -> dict[str, Any]:
+        balance = round(float(starting_balance), 2)
+        return {
+            "starting_balance": balance,
+            "cash_balance": balance,
+            "positions": {},
+            "orders": [],
+            "updated_at": _now_ist_iso(),
+        }
+
+    def _load_or_init(self) -> dict[str, Any]:
+        if self._path.exists():
+            try:
+                raw = json.loads(self._path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and "cash_balance" in raw and "positions" in raw and "orders" in raw:
+                    return raw
+            except (json.JSONDecodeError, OSError):
+                pass
+        state = self._default_state()
+        self._write_disk(state)
+        return state
+
+    def _write_disk(self, state: dict[str, Any]) -> None:
+        tmp_path = self._path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        os.replace(tmp_path, self._path)
+
+    def get_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return json.loads(json.dumps(self._data))
+
+    def execute_trade(
+        self,
+        ticker: str,
+        side: Literal["BUY", "SELL"],
+        quantity: int,
+        price: float,
+        price_source: str = "LIVE_MARKET",
+        market_status: str = "OPEN",
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        if quantity <= 0:
+            raise ValueError("Quantity must be at least 1 share.")
+        if price <= 0:
+            raise ValueError("Invalid market price for order execution.")
+
+        unit_price = round(float(price), 2)
+        order_total = round(unit_price * quantity, 2)
+        now = _now_ist_iso()
+
+        with self._lock:
+            cash = round(float(self._data["cash_balance"]), 2)
+            positions: dict[str, Any] = self._data["positions"]
+            orders: list[dict[str, Any]] = self._data["orders"]
+
+            realized_pnl: float | None = None
+
+            if side == "BUY":
+                if order_total > cash + 1e-6:
+                    raise ValueError(
+                        f"Insufficient cash: order requires ₹{order_total:,.2f}, available ₹{cash:,.2f}."
+                    )
+                new_cash = round(max(0.0, cash - order_total), 2)
+                existing = positions.get(ticker)
+                if existing:
+                    old_qty = int(existing["quantity"])
+                    old_avg = float(existing["avg_buy_price"])
+                    new_qty = old_qty + quantity
+                    new_avg = round(((old_qty * old_avg) + order_total) / new_qty, 2)
+                    existing["quantity"] = new_qty
+                    existing["avg_buy_price"] = new_avg
+                    existing["updated_at"] = now
+                else:
+                    positions[ticker] = {
+                        "ticker": ticker,
+                        "quantity": quantity,
+                        "avg_buy_price": unit_price,
+                        "date": now,
+                        "updated_at": now,
+                    }
+                self._data["cash_balance"] = new_cash
+
+            elif side == "SELL":
+                existing = positions.get(ticker)
+                held_qty = int(existing["quantity"]) if existing else 0
+                if not existing or held_qty < quantity:
+                    raise ValueError(
+                        f"Insufficient holdings: cannot sell {quantity} shares of {ticker} (holding {held_qty})."
+                    )
+                avg_buy = float(existing["avg_buy_price"])
+                realized_pnl = round((unit_price - avg_buy) * quantity, 2)
+                new_cash = round(cash + order_total, 2)
+                remaining_qty = held_qty - quantity
+
+                if remaining_qty == 0:
+                    del positions[ticker]
+                else:
+                    existing["quantity"] = remaining_qty
+                    existing["updated_at"] = now
+
+                self._data["cash_balance"] = new_cash
+            else:
+                raise ValueError(f"Unsupported trade side: {side}")
+
+            order = {
+                "id": f"ord_{uuid.uuid4().hex[:10]}",
+                "ticker": ticker,
+                "side": side,
+                "quantity": quantity,
+                "price": unit_price,
+                "total": order_total,
+                "realized_pnl": realized_pnl,
+                "price_source": price_source,
+                "market_status": market_status,
+                "timestamp": now,
+            }
+            orders.insert(0, order)
+            self._data["updated_at"] = now
+            self._write_disk(self._data)
+            return order, json.loads(json.dumps(self._data))
+
+    def reset(self, starting_balance: float = DEFAULT_STARTING_BALANCE) -> dict[str, Any]:
+        if starting_balance <= 0 or starting_balance > 1_000_000_000:
+            raise ValueError("Starting balance must be between ₹1 and ₹1,00,00,00,000.")
+        with self._lock:
+            self._data = self._default_state(starting_balance)
+            self._write_disk(self._data)
+            return json.loads(json.dumps(self._data))

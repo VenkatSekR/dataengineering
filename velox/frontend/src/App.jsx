@@ -1,0 +1,493 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, XCircle } from 'lucide-react';
+import HoldingsTabs from './components/HoldingsTabs';
+import LockScreen from './components/LockScreen';
+import ResetModal from './components/ResetModal';
+import TopNavbar from './components/TopNavbar';
+import TradePanel from './components/TradePanel';
+import TradingChart from './components/TradingChart';
+import { formatINR, shortTicker } from './utils/formatters';
+
+const DEFAULT_PRESETS = [
+  { symbol: 'RELIANCE.NS', short: 'RELIANCE', name: 'Reliance Industries Ltd' },
+  { symbol: 'TCS.NS', short: 'TCS', name: 'Tata Consultancy Services Ltd' },
+  { symbol: 'INFY.NS', short: 'INFY', name: 'Infosys Ltd' },
+  { symbol: 'HDFCBANK.NS', short: 'HDFCBANK', name: 'HDFC Bank Ltd' },
+  { symbol: 'TATAMOTORS.NS', short: 'TATAMOTORS', name: 'Tata Motors Ltd' },
+];
+
+const POLL_INTERVAL_MS = 15000;
+
+function computeLocalISTClock() {
+  const now = new Date();
+  const istParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+
+  const part = (type) => istParts.find((p) => p.type === type)?.value || '';
+  const weekday = part('weekday');
+  const hh = Number(part('hour'));
+  const mm = Number(part('minute'));
+  const ss = part('second');
+  const isWeekday = !['Sat', 'Sun'].includes(weekday);
+  const totalMins = hh * 60 + mm;
+
+  const marketOpen = isWeekday && totalMins >= 9 * 60 + 15 && totalMins < 15 * 60 + 30;
+  const preOpen = isWeekday && totalMins >= 9 * 60 && totalMins < 9 * 60 + 15;
+  const status = marketOpen ? 'OPEN' : preOpen ? 'PRE_OPEN' : 'CLOSED';
+
+  return {
+    market_open: marketOpen,
+    market_status: status,
+    price_source: marketOpen ? 'LIVE_MARKET' : 'CLOSING_PRICE',
+    ist_time: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${ss} IST`,
+  };
+}
+
+export default function App() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+
+  const [activeSymbol, setActiveSymbol] = useState('RELIANCE.NS');
+  const [timeframe, setTimeframe] = useState('1M');
+
+  const [presets, setPresets] = useState(DEFAULT_PRESETS);
+  const [portfolio, setPortfolio] = useState({
+    starting_balance: 100000,
+    cash_balance: 100000,
+    invested_value: 0,
+    market_value: 0,
+    total_equity: 100000,
+    unrealized_pnl: 0,
+    unrealized_pnl_pct: 0,
+    positions: [],
+    orders: [],
+  });
+
+  const quoteCacheRef = useRef(new Map());
+  const historyCacheRef = useRef(new Map());
+
+  const [activeQuote, setActiveQuote] = useState(null);
+  const [activeCandles, setActiveCandles] = useState([]);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
+  const [marketClock, setMarketClock] = useState(() => computeLocalISTClock());
+  const [resetOpen, setResetOpen] = useState(false);
+  const [toasts, setToasts] = useState([]);
+
+  const pushToast = useCallback((type, title, message) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, type, title, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const markSynced = useCallback(() => {
+    const nowStr = new Date().toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    setLastSyncedAt(`${nowStr} IST`);
+  }, []);
+
+  // Live 1-second IST India NSE market clock tick
+  useEffect(() => {
+    const id = setInterval(() => {
+      setMarketClock(computeLocalISTClock());
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/status', { credentials: 'same-origin' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!active) return;
+        setAuthenticated(Boolean(data?.authenticated));
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthenticated(false);
+        setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLock = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch {
+      // ignore
+    }
+    setAuthenticated(false);
+  }, []);
+
+  const fetchPresetsAndPortfolio = useCallback(async () => {
+    if (!authenticated) return;
+    try {
+      const [presetsRes, portfolioRes] = await Promise.all([
+        fetch('/api/presets', { credentials: 'same-origin' }),
+        fetch('/api/portfolio', { credentials: 'same-origin' }),
+      ]);
+      if (presetsRes.status === 401 || portfolioRes.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (presetsRes.ok) {
+        const data = await presetsRes.json();
+        if (Array.isArray(data.presets) && data.presets.length > 0) {
+          setPresets(data.presets);
+        }
+      }
+      if (portfolioRes.ok) {
+        const pData = await portfolioRes.json();
+        setPortfolio(pData);
+      }
+      markSynced();
+    } catch {
+      // Silent background retry on next 15s tick
+    }
+  }, [authenticated, markSynced]);
+
+  const activeSymbolRef = useRef(activeSymbol);
+  const timeframeRef = useRef(timeframe);
+  useEffect(() => {
+    activeSymbolRef.current = activeSymbol;
+  }, [activeSymbol]);
+  useEffect(() => {
+    timeframeRef.current = timeframe;
+  }, [timeframe]);
+
+  const fetchSymbolData = useCallback(
+    async (symbol, tf, { silent = false } = {}) => {
+      if (!authenticated) return;
+      const historyKey = `${symbol}::${tf}`;
+
+      const cachedQuote = quoteCacheRef.current.get(symbol);
+      const cachedHistory = historyCacheRef.current.get(historyKey);
+      setActiveQuote(cachedQuote || null);
+      setActiveCandles(cachedHistory || []);
+
+      if (!silent) setIsRefreshing(true);
+      try {
+        const [qRes, hRes] = await Promise.all([
+          fetch(`/api/market/quote/${encodeURIComponent(symbol)}`, {
+            credentials: 'same-origin',
+          }),
+          fetch(`/api/market/history/${encodeURIComponent(symbol)}?timeframe=${tf}`, {
+            credentials: 'same-origin',
+          }),
+        ]);
+
+        if (qRes.status === 401 || hRes.status === 401) {
+          setAuthenticated(false);
+          return;
+        }
+
+        if (qRes.ok) {
+          const qData = await qRes.json();
+          quoteCacheRef.current.set(symbol, qData);
+          if (symbol === activeSymbolRef.current) {
+            setActiveQuote(qData);
+          }
+        } else if (!cachedQuote) {
+          const err = await qRes.json().catch(() => ({}));
+          pushToast(
+            'error',
+            `Ticker Error (${shortTicker(symbol)})`,
+            err.detail || 'Quote unavailable.'
+          );
+        }
+
+        if (hRes.ok) {
+          const hData = await hRes.json();
+          const candles = hData.candles || [];
+          historyCacheRef.current.set(historyKey, candles);
+          if (symbol === activeSymbolRef.current && tf === timeframeRef.current) {
+            setActiveCandles(candles);
+          }
+        }
+        markSynced();
+      } catch {
+        // Non-blocking: preserve cached view
+      } finally {
+        if (!silent) setIsRefreshing(false);
+      }
+    },
+    [authenticated, markSynced, pushToast]
+  );
+
+  useEffect(() => {
+    if (!authenticated) return;
+    fetchSymbolData(activeSymbol, timeframe);
+  }, [authenticated, activeSymbol, timeframe, fetchSymbolData]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    fetchPresetsAndPortfolio();
+  }, [authenticated, fetchPresetsAndPortfolio]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const id = setInterval(() => {
+      fetchSymbolData(activeSymbolRef.current, timeframeRef.current, { silent: true });
+      fetchPresetsAndPortfolio();
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, [authenticated, fetchSymbolData, fetchPresetsAndPortfolio]);
+
+  const handleSelectSymbol = useCallback((nextSymbol) => {
+    const normalized = nextSymbol.trim().toUpperCase();
+    if (!normalized) return;
+    setActiveSymbol(normalized);
+  }, []);
+
+  const currentPosition = useMemo(() => {
+    return portfolio.positions?.find((p) => p.ticker === activeSymbol) || null;
+  }, [portfolio.positions, activeSymbol]);
+
+  const handleExecuteTrade = useCallback(
+    async ({ ticker, side, quantity }) => {
+      const prevPortfolio = portfolio;
+      const execPrice = Number(activeQuote?.price ?? 0);
+
+      if (execPrice > 0) {
+        const orderTotal = Math.round(execPrice * quantity * 100) / 100;
+        const optimisticPositions = [...(portfolio.positions || [])];
+        const idx = optimisticPositions.findIndex((p) => p.ticker === ticker);
+        let nextCash = portfolio.cash_balance;
+
+        if (side === 'BUY') {
+          nextCash = Math.max(0, Math.round((nextCash - orderTotal) * 100) / 100);
+          if (idx >= 0) {
+            const cur = optimisticPositions[idx];
+            const newQty = cur.quantity + quantity;
+            const newAvg =
+              Math.round(((cur.quantity * cur.avg_buy_price + orderTotal) / newQty) * 100) / 100;
+            optimisticPositions[idx] = {
+              ...cur,
+              quantity: newQty,
+              avg_buy_price: newAvg,
+              cost_basis: Math.round(newQty * newAvg * 100) / 100,
+              market_value: Math.round(newQty * execPrice * 100) / 100,
+              unrealized_pnl: Math.round((execPrice - newAvg) * newQty * 100) / 100,
+            };
+          } else {
+            optimisticPositions.unshift({
+              ticker,
+              name: activeQuote?.name || shortTicker(ticker),
+              quantity,
+              avg_buy_price: execPrice,
+              current_price: execPrice,
+              cost_basis: orderTotal,
+              market_value: orderTotal,
+              unrealized_pnl: 0,
+              unrealized_pnl_pct: 0,
+            });
+          }
+        } else if (side === 'SELL' && idx >= 0) {
+          nextCash = Math.round((nextCash + orderTotal) * 100) / 100;
+          const cur = optimisticPositions[idx];
+          const remaining = cur.quantity - quantity;
+          if (remaining <= 0) {
+            optimisticPositions.splice(idx, 1);
+          } else {
+            optimisticPositions[idx] = {
+              ...cur,
+              quantity: remaining,
+              cost_basis: Math.round(remaining * cur.avg_buy_price * 100) / 100,
+              market_value: Math.round(remaining * execPrice * 100) / 100,
+              unrealized_pnl: Math.round((execPrice - cur.avg_buy_price) * remaining * 100) / 100,
+            };
+          }
+        }
+
+        const nextInvested = optimisticPositions.reduce((s, p) => s + p.cost_basis, 0);
+        const nextMarket = optimisticPositions.reduce((s, p) => s + p.market_value, 0);
+        const nextPnl = nextMarket - nextInvested;
+
+        setPortfolio({
+          ...portfolio,
+          cash_balance: nextCash,
+          invested_value: Math.round(nextInvested * 100) / 100,
+          market_value: Math.round(nextMarket * 100) / 100,
+          unrealized_pnl: Math.round(nextPnl * 100) / 100,
+          unrealized_pnl_pct:
+            nextInvested > 0 ? Math.round((nextPnl / nextInvested) * 10000) / 100 : 0,
+          positions: optimisticPositions,
+        });
+      }
+
+      try {
+        const res = await fetch('/api/trade', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticker, side, quantity }),
+        });
+        if (res.status === 401) {
+          setPortfolio(prevPortfolio);
+          setAuthenticated(false);
+          return false;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          setPortfolio(prevPortfolio);
+          pushToast('error', 'Order Rejected', data.detail || 'Trade validation failed.');
+          return false;
+        }
+        setPortfolio(data.portfolio);
+        if (data.quote) {
+          quoteCacheRef.current.set(ticker, data.quote);
+          if (ticker === activeSymbolRef.current) setActiveQuote(data.quote);
+        }
+        const ord = data.order;
+        pushToast(
+          'success',
+          `${ord.side} ${ord.quantity} ${shortTicker(ord.ticker)}`,
+          `Filled @ ${formatINR(ord.price)} · Total ${formatINR(ord.total)}`
+        );
+        return true;
+      } catch {
+        setPortfolio(prevPortfolio);
+        pushToast('error', 'Network Error', 'Could not reach Velox backend.');
+        return false;
+      }
+    },
+    [activeQuote, portfolio, pushToast]
+  );
+
+  const handleResetAccount = useCallback(
+    async (startingBalance) => {
+      try {
+        const res = await fetch('/api/portfolio/reset', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ starting_balance: startingBalance }),
+        });
+        if (res.status === 401) {
+          setAuthenticated(false);
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          pushToast('error', 'Reset Failed', data.detail || 'Unable to reset portfolio.');
+          return;
+        }
+        setPortfolio(data.portfolio);
+        pushToast(
+          'success',
+          'Account Reset',
+          `Virtual balance set to ${formatINR(startingBalance)}`
+        );
+      } catch {
+        pushToast('error', 'Network Error', 'Could not reset portfolio.');
+      }
+    },
+    [pushToast]
+  );
+
+  if (!authChecked) {
+    return <div className="velox-bg min-h-screen w-full" />;
+  }
+
+  if (!authenticated) {
+    return <LockScreen onUnlocked={() => setAuthenticated(true)} />;
+  }
+
+  return (
+    <div className="velox-bg min-h-screen w-full text-slate-900">
+      <div className="safe-area-shell mx-auto flex max-w-[1600px] flex-col gap-3.5 sm:gap-4">
+        <TopNavbar
+          presets={presets}
+          activeSymbol={activeSymbol}
+          onSelectSymbol={handleSelectSymbol}
+          portfolio={portfolio}
+          onOpenReset={() => setResetOpen(true)}
+          onLock={handleLock}
+          marketClock={marketClock}
+          lastSyncedAt={lastSyncedAt}
+        />
+
+        {/* Main Workspace: Chart (Left/Center) + Trade Execution (Right) */}
+        <main className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-8 xl:col-span-9">
+            <TradingChart
+              symbol={activeSymbol}
+              quote={activeQuote}
+              candles={activeCandles}
+              timeframe={timeframe}
+              onTimeframeChange={setTimeframe}
+              position={currentPosition}
+              marketClock={marketClock}
+              isRefreshing={isRefreshing}
+            />
+          </div>
+
+          <div className="lg:col-span-4 xl:col-span-3">
+            <TradePanel
+              symbol={activeSymbol}
+              quote={activeQuote}
+              cashBalance={portfolio.cash_balance}
+              position={currentPosition}
+              marketClock={marketClock}
+              onExecuteTrade={handleExecuteTrade}
+            />
+          </div>
+        </main>
+
+        {/* Bottom Holdings & Order History Tabs */}
+        <HoldingsTabs
+          positions={portfolio.positions}
+          orders={portfolio.orders}
+          activeSymbol={activeSymbol}
+          onSelectSymbol={handleSelectSymbol}
+        />
+      </div>
+
+      <ResetModal
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        onConfirm={handleResetAccount}
+      />
+
+      {/* Toast Stack */}
+      <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            className={`glass-panel animate-toast-in pointer-events-auto flex items-start gap-2.5 rounded-2xl px-3.5 py-3 ${
+              toast.type === 'success'
+                ? 'border-emerald-500/35'
+                : 'border-rose-500/35'
+            }`}
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            )}
+            <div className="text-xs">
+              <div className="font-semibold text-slate-900">{toast.title}</div>
+              <div className="text-slate-600 mt-0.5">{toast.message}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
