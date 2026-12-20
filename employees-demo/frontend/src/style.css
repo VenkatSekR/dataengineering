@@ -1,0 +1,7 @@
+body { margin: 0; background: #f4f6f8; color: #20252b; font: 16px system-ui, sans-serif; }
+main { max-width: 850px; margin: 56px auto; padding: 24px; background: white; border-radius: 12px; }
+h1 { margin-top: 0; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th, td { padding: 12px; border-bottom: 1px solid #e2e6ea; }
+th { background: #f4f6f8; }
+.error { color: #b42318; }
