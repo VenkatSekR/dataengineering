@@ -349,6 +349,10 @@ export function HoldToConfirmButton({
       if (pct >= 100) {
         setState('done');
         onConfirm?.();
+        setTimeout(() => {
+          setState('idle');
+          setProgress(0);
+        }, 1200);
         return;
       }
       rafRef.current = requestAnimationFrame(tick);
@@ -371,7 +375,7 @@ export function HoldToConfirmButton({
       <span
         aria-hidden="true"
         style={{ width: `${progress}%` }}
-        className="pointer-events-none absolute inset-y-0 left-0 bg-white/30 transition-none"
+        className="pointer-events-none absolute inset-y-0 left-0 bg-rose-500/25 transition-none"
       />
       <span className="relative z-10 flex items-center justify-center gap-1.5">
         {state === 'done' ? (

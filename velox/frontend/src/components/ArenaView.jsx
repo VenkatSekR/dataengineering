@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import AnimatedNumber from './AnimatedNumber';
 import {
-  HoldToConfirmButton,
   MagneticButton,
   ProgressMorphButton,
   SquashSegmentedControl,
@@ -232,10 +231,11 @@ export default function ArenaView({
 
   const handleSaveKey = async (e) => {
     e.preventDefault();
-    if (savingKey) return;
+    const cleaned = keyInput.trim();
+    if (!cleaned || savingKey) return;
     setSavingKey(true);
     try {
-      await onSaveGeminiKey(keyInput.trim());
+      await onSaveGeminiKey(cleaned);
       setKeyInput('');
       setKeyOpen(false);
     } finally {
@@ -436,8 +436,8 @@ export default function ArenaView({
                   </button>
                   <button
                     type="submit"
-                    disabled={savingKey}
-                    className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                    disabled={!keyInput.trim() || savingKey}
+                    className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
                   >
                     {savingKey ? 'Saving…' : 'Save Key'}
                   </button>
@@ -479,14 +479,13 @@ export default function ArenaView({
               >
                 Run Python
               </MagneticButton>
-              <HoldToConfirmButton
-                onConfirm={() => onResetBots()}
-                durationMs={900}
-                idleLabel="Hold Reset Bots"
-                holdingLabel="Hold…"
-                doneLabel="Bots Reset"
-                className="glass-pill text-rose-600 py-2"
-              />
+              <MagneticButton
+                type="button"
+                onClick={() => onResetBots()}
+                className="glass-pill rounded-xl py-2 text-xs font-medium text-rose-600"
+              >
+                Reset Bots
+              </MagneticButton>
             </div>
           </div>
         </div>

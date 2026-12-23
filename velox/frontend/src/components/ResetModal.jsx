@@ -1,13 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
-import { HoldToConfirmButton } from './MotionPrimitives';
+import { HoldToConfirmButton, SquashSegmentedControl } from './MotionPrimitives';
 import { formatINR } from '../utils/formatters';
 
 const BALANCE_PRESETS = [100000, 500000, 1000000];
 
-export default function ResetModal({ open, onClose, onConfirm }) {
+const SCOPE_OPTIONS = [
+  { value: 'human', label: 'My Account', fullWidth: true },
+  { value: 'bots', label: 'AI + Python', fullWidth: true },
+  { value: 'all', label: 'All 3', fullWidth: true },
+];
+
+export default function ResetModal({
+  open,
+  initialScope = 'all',
+  onClose,
+  onConfirm,
+}) {
   const [balance, setBalance] = useState('100000');
+  const [scope, setScope] = useState(initialScope);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setScope(initialScope);
+    }
+  }, [open, initialScope]);
 
   if (!open) return null;
 
@@ -18,7 +36,7 @@ export default function ResetModal({ open, onClose, onConfirm }) {
     if (!valid || submitting) return;
     setSubmitting(true);
     try {
-      await onConfirm(parsedBalance);
+      await onConfirm(parsedBalance, scope);
       onClose();
     } finally {
       setSubmitting(false);
@@ -34,9 +52,9 @@ export default function ResetModal({ open, onClose, onConfirm }) {
               <AlertTriangle className="h-4 w-4 text-rose-600" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-slate-900">Reset Paper Account</h3>
+              <h3 className="text-base font-semibold text-slate-900">Reset Simulation</h3>
               <p className="text-xs text-slate-500">
-                Clears open positions and order history in portfolio.json
+                Clears open positions and order history for selected accounts
               </p>
             </div>
           </div>
@@ -50,6 +68,19 @@ export default function ResetModal({ open, onClose, onConfirm }) {
         </div>
 
         <div className="mt-4 space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              What to Reset
+            </label>
+            <SquashSegmentedControl
+              size="sm"
+              className="w-full"
+              options={SCOPE_OPTIONS}
+              value={scope}
+              onChange={setScope}
+            />
+          </div>
+
           <div>
             <label htmlFor="reset-balance" className="block text-xs font-medium text-slate-700 mb-1.5">
               Starting Virtual Cash (₹)
@@ -89,11 +120,11 @@ export default function ResetModal({ open, onClose, onConfirm }) {
             </button>
             <HoldToConfirmButton
               disabled={!valid || submitting}
-              durationMs={950}
+              durationMs={850}
               onConfirm={handleConfirm}
               idleLabel="Hold to Reset"
               holdingLabel="Keep Holding…"
-              doneLabel="Account Reset"
+              doneLabel="Reset Complete"
               className="min-h-[42px] sm:min-h-0 bg-rose-600 text-white hover:bg-rose-500 shadow-[0_8px_22px_rgba(225,29,72,0.25)]"
             />
           </div>

@@ -83,6 +83,7 @@ export default function App() {
   const [lastSyncedAt, setLastSyncedAt] = useState('');
   const [marketClock, setMarketClock] = useState(() => computeLocalISTClock());
   const [resetOpen, setResetOpen] = useState(false);
+  const [resetScope, setResetScope] = useState('all');
   const [toasts, setToasts] = useState([]);
 
   const pushToast = useCallback((type, title, message) => {
@@ -447,23 +448,6 @@ export default function App() {
     [pushToast]
   );
 
-  const handleResetBots = useCallback(async () => {
-    try {
-      const res = await fetch('/api/arena/reset', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: 'bots', starting_balance: 100000 }),
-      });
-      if (res.ok) {
-        setArena(await res.json());
-        pushToast('success', 'Bots Reset', 'AI Agent & Python Quant reset to ₹1,00,000.');
-      }
-    } catch {
-      pushToast('error', 'Network Error', 'Could not reset bots.');
-    }
-  }, [pushToast]);
-
   const handleSaveGeminiKey = useCallback(
     async (geminiApiKey) => {
       try {
@@ -489,34 +473,62 @@ export default function App() {
   );
 
   const handleResetAccount = useCallback(
-    async (startingBalance) => {
+    async (startingBalance, scope = 'all') => {
       try {
-        const res = await fetch('/api/portfolio/reset', {
+        if (scope === 'human') {
+          const res = await fetch('/api/portfolio/reset', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ starting_balance: startingBalance }),
+          });
+          if (res.status === 401) {
+            setAuthenticated(false);
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok) {
+            pushToast('error', 'Reset Failed', data.detail || 'Unable to reset portfolio.');
+            return;
+          }
+          setPortfolio(data.portfolio);
+          fetchArena();
+          pushToast('success', 'My Account Reset', `Balance set to ${formatINR(startingBalance)}`);
+          return;
+        }
+
+        const res = await fetch('/api/arena/reset', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ starting_balance: startingBalance }),
+          body: JSON.stringify({
+            target: scope === 'bots' ? 'bots' : 'all',
+            starting_balance: startingBalance,
+          }),
         });
         if (res.status === 401) {
           setAuthenticated(false);
           return;
         }
-        const data = await res.json();
+        const arenaData = await res.json();
         if (!res.ok) {
-          pushToast('error', 'Reset Failed', data.detail || 'Unable to reset portfolio.');
+          pushToast('error', 'Reset Failed', arenaData.detail || 'Unable to reset simulation.');
           return;
         }
-        setPortfolio(data.portfolio);
+        setArena(arenaData);
+        if (scope === 'all' && arenaData?.competitors?.human) {
+          setPortfolio(arenaData.competitors.human);
+        }
         pushToast(
           'success',
-          'Account Reset',
+          scope === 'bots' ? 'AI + Python Bots Reset' : 'All 3 Accounts Reset',
           `Virtual balance set to ${formatINR(startingBalance)}`
         );
       } catch {
-        pushToast('error', 'Network Error', 'Could not reset portfolio.');
+        pushToast('error', 'Network Error', 'Could not reset simulation.');
       }
     },
-    [pushToast]
+    [fetchArena, pushToast]
   );
 
   if (!authChecked) {
@@ -537,7 +549,10 @@ export default function App() {
           activeSymbol={activeSymbol}
           onSelectSymbol={handleSelectSymbol}
           portfolio={portfolio}
-          onOpenReset={() => setResetOpen(true)}
+          onOpenReset={() => {
+            setResetScope('all');
+            setResetOpen(true);
+          }}
           onLock={handleLock}
           marketClock={marketClock}
           lastSyncedAt={lastSyncedAt}
@@ -549,7 +564,10 @@ export default function App() {
             onRefreshArena={fetchArena}
             onRunCycle={handleRunArenaCycle}
             onToggleAutopilot={handleToggleAutopilot}
-            onResetBots={handleResetBots}
+            onResetBots={() => {
+              setResetScope('bots');
+              setResetOpen(true);
+            }}
             onSaveGeminiKey={handleSaveGeminiKey}
             onSelectStockInTerminal={handleSelectSymbol}
           />
@@ -557,7 +575,10 @@ export default function App() {
           <PortfolioView
             portfolio={portfolio}
             onSelectStockInTerminal={handleSelectSymbol}
-            onOpenReset={() => setResetOpen(true)}
+            onOpenReset={() => {
+              setResetScope('human');
+              setResetOpen(true);
+            }}
           />
         ) : (
           <>
@@ -602,6 +623,7 @@ export default function App() {
 
       <ResetModal
         open={resetOpen}
+        initialScope={resetScope}
         onClose={() => setResetOpen(false)}
         onConfirm={handleResetAccount}
       />
