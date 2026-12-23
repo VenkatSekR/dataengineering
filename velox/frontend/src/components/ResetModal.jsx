@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
-import { HoldToConfirmButton, SquashSegmentedControl } from './MotionPrimitives';
-import { formatINR } from '../utils/formatters';
+import {
+  FloatingInput,
+  HoldToConfirmButton,
+  SquashSegmentedControl,
+} from './MotionPrimitives';
+import { formatCurrency } from '../utils/formatters';
 
-const BALANCE_PRESETS = [100000, 500000, 1000000];
+const IN_BALANCE_PRESETS = [100000, 500000, 1000000];
+const US_BALANCE_PRESETS = [10000, 50000, 100000];
 
 const SCOPE_OPTIONS = [
   { value: 'human', label: 'My Account', fullWidth: true },
@@ -13,46 +18,76 @@ const SCOPE_OPTIONS = [
 
 export default function ResetModal({
   open,
+  market = 'IN',
   initialScope = 'all',
   onClose,
   onConfirm,
 }) {
+  const presets = market === 'US' ? US_BALANCE_PRESETS : IN_BALANCE_PRESETS;
   const [balance, setBalance] = useState('100000');
   const [scope, setScope] = useState(initialScope);
   const [submitting, setSubmitting] = useState(false);
+  const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
     if (open) {
+      setExiting(false);
       setScope(initialScope);
+      setBalance('100000');
     }
-  }, [open, initialScope]);
+  }, [open, initialScope, market]);
 
-  if (!open) return null;
+  if (!open && !exiting) return null;
 
   const parsedBalance = Number(balance);
   const valid = Number.isFinite(parsedBalance) && parsedBalance >= 1;
+
+  const handleClose = () => {
+    if (exiting) return;
+    setExiting(true);
+    setTimeout(() => {
+      setExiting(false);
+      onClose();
+    }, 150); // Shorter exit animation
+  };
 
   const handleConfirm = async () => {
     if (!valid || submitting) return;
     setSubmitting(true);
     try {
       await onConfirm(parsedBalance, scope);
-      onClose();
+      handleClose();
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-md p-4">
-      <div className="glass-panel animate-menu-pop origin-center w-full max-w-md rounded-3xl p-5 sm:p-6">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/25 backdrop-blur-md p-0 sm:p-4 transition-opacity duration-150 ${
+        exiting ? 'opacity-0' : 'opacity-100'
+      }`}
+    >
+      <div
+        className={`glass-panel w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 ${
+          exiting ? 'animate-sheet-exit' : 'animate-sheet-enter'
+        }`}
+      >
+        {/* Mobile bottom-sheet drag handle */}
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-900/15 sm:hidden" />
+
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/12 border border-rose-500/25">
               <AlertTriangle className="h-4 w-4 text-rose-600" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-slate-900">Reset Simulation</h3>
+              <h3 className="text-base font-semibold text-slate-900">
+                Reset {market === 'US' ? 'US' : 'India NSE'} Simulation
+              </h3>
               <p className="text-xs text-slate-500">
                 Clears open positions and order history for selected accounts
               </p>
@@ -60,7 +95,7 @@ export default function ResetModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-900/[0.06] hover:text-slate-700"
           >
             <X className="h-4 w-4" />
@@ -81,31 +116,27 @@ export default function ResetModal({
             />
           </div>
 
-          <div>
-            <label htmlFor="reset-balance" className="block text-xs font-medium text-slate-700 mb-1.5">
-              Starting Virtual Cash (₹)
-            </label>
-            <input
-              id="reset-balance"
-              type="number"
-              inputMode="numeric"
-              min="1"
-              step="1000"
-              value={balance}
-              onChange={(e) => setBalance(e.target.value)}
-              className="glass-input w-full rounded-xl px-3.5 py-2.5 text-base font-mono text-slate-900 tabular-nums"
-            />
-          </div>
+          <FloatingInput
+            id="reset-balance"
+            type="number"
+            inputMode="numeric"
+            min="1"
+            step="1000"
+            label={`Starting Virtual Cash (${market === 'US' ? '$' : '₹'})`}
+            value={balance}
+            onChange={(e) => setBalance(e.target.value)}
+            rightAddon={market === 'US' ? 'USD' : 'INR'}
+          />
 
           <div className="grid grid-cols-3 gap-2">
-            {BALANCE_PRESETS.map((amt) => (
+            {presets.map((amt) => (
               <button
                 key={amt}
                 type="button"
                 onClick={() => setBalance(String(amt))}
                 className="glass-pill min-h-[40px] sm:min-h-0 rounded-lg py-2 sm:py-1.5 text-xs font-mono text-slate-700"
               >
-                {formatINR(amt, { decimals: 0 })}
+                {formatCurrency(amt, { market, decimals: 0 })}
               </button>
             ))}
           </div>
@@ -113,7 +144,7 @@ export default function ResetModal({
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className="glass-pill min-h-[42px] sm:min-h-0 rounded-xl px-4 py-2 text-xs font-medium text-slate-700"
             >
               Cancel

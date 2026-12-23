@@ -67,11 +67,15 @@ def configure_middleware(app: FastAPI, auth_manager: AuthManager) -> None:
         return response
 
 
-def enrich_portfolio(snapshot: dict, market_service: MarketDataService) -> dict:
-    """Join stored portfolio positions with 20s TTL-cached market quotes."""
+def enrich_portfolio(
+    snapshot: dict,
+    market_service: MarketDataService,
+    market: str = "IN",
+) -> dict:
+    """Join stored portfolio positions with cached market quotes."""
     positions_dict: dict = snapshot.get("positions", {})
     tickers = list(positions_dict.keys())
-    quotes = market_service.get_quotes(tickers) if tickers else {}
+    quotes = market_service.get_quotes(tickers, market=market) if tickers else {}
 
     enriched_positions = []
     invested_value = 0.0
@@ -132,6 +136,8 @@ def enrich_portfolio(snapshot: dict, market_service: MarketDataService) -> dict:
     )
 
     return {
+        "market": "US" if str(market).upper() == "US" else "IN",
+        "currency": "USD" if str(market).upper() == "US" else "INR",
         "starting_balance": starting_balance,
         "cash_balance": cash_balance,
         "invested_value": invested_value,

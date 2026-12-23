@@ -6,7 +6,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import yfinance as yf
 from cachetools import TTLCache
@@ -14,8 +15,15 @@ from cachetools import TTLCache
 logger = logging.getLogger("velox.market")
 
 IST = timezone(timedelta(hours=5, minutes=30))
+US_ET = ZoneInfo("America/New_York")
 CACHE_TTL_SECONDS = 20
 YF_TIMEOUT_SECONDS = 8.0
+
+MarketCode = Literal["IN", "US"]
+
+
+def normalize_market(raw_market: str | None) -> MarketCode:
+    return "US" if (raw_market or "").strip().upper() == "US" else "IN"
 
 
 def get_nse_market_clock(now: datetime | None = None) -> dict[str, Any]:
@@ -38,13 +46,72 @@ def get_nse_market_clock(now: datetime | None = None) -> dict[str, Any]:
         price_source = "CLOSING_PRICE"
 
     return {
+        "market": "IN",
         "market_open": market_open,
         "market_status": status,
         "price_source": price_source,
+        "local_time": now_ist.strftime("%H:%M:%S IST"),
         "ist_time": now_ist.strftime("%H:%M:%S IST"),
         "ist_date": now_ist.strftime("%Y-%m-%d"),
         "session_hours": "09:15 – 15:30 IST",
     }
+
+
+def get_us_market_clock(now: datetime | None = None) -> dict[str, Any]:
+    """Return US Equities 23/5 market clock in Eastern Time (Sun 21:00 ET - Fri 20:00 ET)."""
+    base_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now_et = base_utc.astimezone(US_ET)
+    now_ist = base_utc.astimezone(IST)
+
+    wd = now_et.weekday()  # Mon=0 .. Sun=6
+    mins = now_et.hour * 60 + now_et.minute
+    tz_abbr = now_et.tzname() or "ET"
+
+    # Weekend close: Fri >= 20:00 ET, all Sat, Sun < 21:00 ET
+    is_weekend_closed = (wd == 4 and mins >= 20 * 60) or (wd == 5) or (wd == 6 and mins < 21 * 60)
+    # Daily 1h maintenance pause: Mon-Thu 20:00 - 21:00 ET
+    is_maintenance = (wd in (0, 1, 2, 3)) and (20 * 60 <= mins < 21 * 60)
+
+    if is_weekend_closed:
+        market_open = False
+        status = "CLOSED"
+        price_source = "CLOSING_PRICE"
+    elif is_maintenance:
+        market_open = False
+        status = "PAUSE"
+        price_source = "CLOSING_PRICE"
+    elif wd < 5 and (9 * 60 + 30 <= mins < 16 * 60):
+        market_open = True
+        status = "OPEN"
+        price_source = "LIVE_MARKET"
+    elif wd < 5 and (4 * 60 <= mins < 9 * 60 + 30):
+        market_open = True
+        status = "PRE_MARKET"
+        price_source = "EXTENDED_HOURS"
+    elif wd < 5 and (16 * 60 <= mins < 20 * 60):
+        market_open = True
+        status = "AFTER_HOURS"
+        price_source = "EXTENDED_HOURS"
+    else:
+        market_open = True
+        status = "OVERNIGHT_23_5"
+        price_source = "EXTENDED_HOURS"
+
+    return {
+        "market": "US",
+        "market_open": market_open,
+        "market_status": status,
+        "price_source": price_source,
+        "local_time": f"{now_et.strftime('%H:%M:%S')} {tz_abbr}",
+        "ist_time": now_ist.strftime("%H:%M:%S IST"),
+        "ist_date": now_et.strftime("%Y-%m-%d"),
+        "session_hours": "23/5 (09:30–16:00 ET Core)",
+    }
+
+
+def get_market_clock(market: str = "IN", now: datetime | None = None) -> dict[str, Any]:
+    return get_us_market_clock(now) if normalize_market(market) == "US" else get_nse_market_clock(now)
+
 
 PRESET_STOCKS = [
     {"symbol": "RELIANCE.NS", "short": "RELIANCE", "name": "Reliance Industries Ltd"},
@@ -52,6 +119,14 @@ PRESET_STOCKS = [
     {"symbol": "INFY.NS", "short": "INFY", "name": "Infosys Ltd"},
     {"symbol": "HDFCBANK.NS", "short": "HDFCBANK", "name": "HDFC Bank Ltd"},
     {"symbol": "TATAMOTORS.NS", "short": "TATAMOTORS", "name": "Tata Motors Ltd"},
+]
+
+US_PRESET_STOCKS = [
+    {"symbol": "AAPL", "short": "AAPL", "name": "Apple Inc."},
+    {"symbol": "NVDA", "short": "NVDA", "name": "NVIDIA Corp."},
+    {"symbol": "TSLA", "short": "TSLA", "name": "Tesla, Inc."},
+    {"symbol": "MSFT", "short": "MSFT", "name": "Microsoft Corp."},
+    {"symbol": "AMZN", "short": "AMZN", "name": "Amazon.com, Inc."},
 ]
 
 POPULAR_NSE_UNIVERSE = PRESET_STOCKS + [
@@ -88,9 +163,28 @@ POPULAR_NSE_UNIVERSE = PRESET_STOCKS + [
     {"symbol": "TATAPOWER.NS", "short": "TATAPOWER", "name": "Tata Power Co Ltd"},
 ]
 
-SYMBOL_NAME_MAP = {item["symbol"]: item["name"] for item in POPULAR_NSE_UNIVERSE}
+POPULAR_US_UNIVERSE = US_PRESET_STOCKS + [
+    {"symbol": "GOOGL", "short": "GOOGL", "name": "Alphabet Inc."},
+    {"symbol": "META", "short": "META", "name": "Meta Platforms, Inc."},
+    {"symbol": "AMD", "short": "AMD", "name": "Advanced Micro Devices"},
+    {"symbol": "NFLX", "short": "NFLX", "name": "Netflix, Inc."},
+    {"symbol": "PLTR", "short": "PLTR", "name": "Palantir Technologies"},
+    {"symbol": "AVGO", "short": "AVGO", "name": "Broadcom Inc."},
+    {"symbol": "COIN", "short": "COIN", "name": "Coinbase Global, Inc."},
+    {"symbol": "UBER", "short": "UBER", "name": "Uber Technologies, Inc."},
+    {"symbol": "JPM", "short": "JPM", "name": "JPMorgan Chase & Co."},
+    {"symbol": "COST", "short": "COST", "name": "Costco Wholesale Corp."},
+    {"symbol": "SPY", "short": "SPY", "name": "SPDR S&P 500 ETF Trust"},
+    {"symbol": "QQQ", "short": "QQQ", "name": "Invesco QQQ Trust"},
+    {"symbol": "ARM", "short": "ARM", "name": "Arm Holdings plc"},
+    {"symbol": "INTC", "short": "INTC", "name": "Intel Corporation"},
+    {"symbol": "BRK-B", "short": "BRK-B", "name": "Berkshire Hathaway Inc."},
+]
 
-# Alternate NSE ticker aliases if Yahoo Finance changes or migrates a symbol
+SYMBOL_NAME_MAP = {
+    item["symbol"]: item["name"] for item in (POPULAR_NSE_UNIVERSE + POPULAR_US_UNIVERSE)
+}
+
 SYMBOL_ALIASES: dict[str, list[str]] = {
     "TATAMOTORS.NS": ["TATAMOTORS.NS", "TMPV.NS"],
     "ZOMATO.NS": ["ZOMATO.NS", "ETERNAL.NS"],
@@ -103,14 +197,22 @@ TIMEFRAME_CONFIG: dict[str, tuple[str, str]] = {
     "1Y": ("1y", "1d"),
 }
 
+US_EXCHANGE_CODES = {"NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS", "NAS", "NYS"}
 
-def normalize_nse_symbol(raw_symbol: str) -> str:
+
+def normalize_symbol(raw_symbol: str, market: str = "IN") -> str:
     cleaned = raw_symbol.strip().upper()
     if not cleaned:
         raise ValueError("Ticker symbol cannot be empty.")
+    if normalize_market(market) == "US":
+        return cleaned
     if cleaned.startswith("^") or "." in cleaned:
         return cleaned
     return f"{cleaned}.NS"
+
+
+def normalize_nse_symbol(raw_symbol: str) -> str:
+    return normalize_symbol(raw_symbol, market="IN")
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -134,27 +236,26 @@ def _safe_int(value: Any, default: int = 0) -> int:
 
 
 class MarketDataService:
-    """In-memory 20s TTL cached market data service backed by yfinance."""
+    """In-memory cached market data service supporting both India (NSE) and US (23/5) equities."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._quote_cache: TTLCache[str, dict[str, Any]] = TTLCache(
-            maxsize=256, ttl=CACHE_TTL_SECONDS
-        )
-        self._live_quote_cache: TTLCache[str, dict[str, Any]] = TTLCache(
-            maxsize=256, ttl=2
-        )
-        self._history_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(
+        self._quote_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(
             maxsize=512, ttl=CACHE_TTL_SECONDS
         )
-        self._search_cache: TTLCache[str, list[dict[str, str]]] = TTLCache(
-            maxsize=256, ttl=300
+        self._live_quote_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(
+            maxsize=512, ttl=2
         )
-        # Fallback stale cache so temporary Yahoo timeouts/closures never crash the UI
-        self._stale_quotes: dict[str, dict[str, Any]] = {}
-        self._stale_history: dict[tuple[str, str], dict[str, Any]] = {}
+        self._history_cache: TTLCache[tuple[str, str, str], dict[str, Any]] = TTLCache(
+            maxsize=1024, ttl=CACHE_TTL_SECONDS
+        )
+        self._search_cache: TTLCache[tuple[str, str], list[dict[str, str]]] = TTLCache(
+            maxsize=512, ttl=300
+        )
+        self._stale_quotes: dict[tuple[str, str], dict[str, Any]] = {}
+        self._stale_history: dict[tuple[str, str, str], dict[str, Any]] = {}
         self._resolved_symbols: dict[str, str] = {}
-        self._executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="yf")
+        self._executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="yf")
 
     def _candidate_symbols(self, symbol: str) -> list[str]:
         if symbol in self._resolved_symbols:
@@ -163,9 +264,9 @@ class MarketDataService:
             return candidates
         return SYMBOL_ALIASES.get(symbol, [symbol])
 
-    def _fetch_quote_sync(self, symbol: str) -> dict[str, Any]:
+    def _fetch_quote_sync(self, symbol: str, market: MarketCode) -> dict[str, Any]:
         last_error: Exception | None = None
-        clock = get_nse_market_clock()
+        clock = get_market_clock(market)
         market_open = bool(clock["market_open"])
 
         for candidate in self._candidate_symbols(symbol):
@@ -179,8 +280,8 @@ class MarketDataService:
                 day_high = 0.0
                 day_low = 0.0
                 volume = 0
-                currency = "INR"
-                exchange = "NSE"
+                currency = "USD" if market == "US" else "INR"
+                exchange = "US" if market == "US" else "NSE"
                 as_of_date = clock["ist_date"]
 
                 if fast_info is not None:
@@ -192,12 +293,11 @@ class MarketDataService:
                         day_high = _safe_float(fast_info.get("dayHigh"))
                         day_low = _safe_float(fast_info.get("dayLow"))
                         volume = _safe_int(fast_info.get("lastVolume"))
-                        currency = str(fast_info.get("currency") or "INR")
-                        exchange = str(fast_info.get("exchange") or "NSE")
+                        currency = str(fast_info.get("currency") or currency)
+                        exchange = str(fast_info.get("exchange") or exchange)
                     except Exception:
                         pass
 
-                # During open market, skip heavy daily history if fast_info already has live tick + prev_close
                 need_daily_hist = (not market_open) or live_price <= 0 or prev_close <= 0
                 hist = (
                     ticker.history(period="5d", interval="1d", auto_adjust=False)
@@ -226,7 +326,6 @@ class MarketDataService:
                         if volume <= 0 or not market_open:
                             volume = _safe_int(latest.get("Volume"))
 
-                # Follow India NSE clock: live price when open, official closing price when closed
                 if market_open:
                     price = live_price if live_price > 0 else close_price
                 else:
@@ -253,7 +352,7 @@ class MarketDataService:
                     "day_high": round(day_high or price, 2),
                     "day_low": round(day_low or price, 2),
                     "volume": volume,
-                    "currency": currency,
+                    "currency": "USD" if market == "US" else currency,
                     "exchange": "NSE" if symbol.endswith(".NS") else exchange,
                     "as_of_date": as_of_date,
                     **clock,
@@ -267,35 +366,39 @@ class MarketDataService:
 
         raise ValueError(f"Market quote unavailable for {symbol}" + (f": {last_error}" if last_error else ""))
 
-    def get_quote(self, raw_symbol: str, force: bool = False) -> dict[str, Any]:
-        symbol = normalize_nse_symbol(raw_symbol)
-        clock = get_nse_market_clock()
+    def get_quote(self, raw_symbol: str, market: str = "IN", force: bool = False) -> dict[str, Any]:
+        mkt = normalize_market(market)
+        symbol = normalize_symbol(raw_symbol, mkt)
+        clock = get_market_clock(mkt)
         cache = self._live_quote_cache if clock["market_open"] else self._quote_cache
+        key = (mkt, symbol)
+
         if not force:
             with self._lock:
-                cached = cache.get(symbol)
+                cached = cache.get(key)
                 if cached is not None:
                     return {**cached, **clock, "cached": True}
 
-        future = self._executor.submit(self._fetch_quote_sync, symbol)
+        future = self._executor.submit(self._fetch_quote_sync, symbol, mkt)
         try:
             data = future.result(timeout=YF_TIMEOUT_SECONDS)
             with self._lock:
-                cache[symbol] = data
-                self._quote_cache[symbol] = data
-                self._stale_quotes[symbol] = data
+                cache[key] = data
+                self._quote_cache[key] = data
+                self._stale_quotes[key] = data
             return data
         except (FuturesTimeout, Exception) as exc:
-            logger.warning("Falling back to stale quote for %s: %s", symbol, exc)
+            logger.warning("Falling back to stale quote for %s (%s): %s", symbol, mkt, exc)
             with self._lock:
-                stale = self._stale_quotes.get(symbol)
+                stale = self._stale_quotes.get(key)
                 if stale is not None:
                     return {**stale, **clock, "cached": True, "stale": True}
             raise ValueError(f"Unable to fetch quote for {symbol}. Verify ticker and network connectivity.")
 
-    def get_quotes(self, symbols: list[str], force: bool = False) -> dict[str, dict[str, Any]]:
-        normalized = [normalize_nse_symbol(s) for s in symbols if s.strip()]
-        clock = get_nse_market_clock()
+    def get_quotes(self, symbols: list[str], market: str = "IN", force: bool = False) -> dict[str, dict[str, Any]]:
+        mkt = normalize_market(market)
+        normalized = [normalize_symbol(s, mkt) for s in symbols if s.strip()]
+        clock = get_market_clock(mkt)
         cache = self._live_quote_cache if clock["market_open"] else self._quote_cache
         results: dict[str, dict[str, Any]] = {}
         missing: list[str] = []
@@ -303,7 +406,8 @@ class MarketDataService:
         if not force:
             with self._lock:
                 for sym in normalized:
-                    cached = cache.get(sym)
+                    key = (mkt, sym)
+                    cached = cache.get(key)
                     if cached is not None:
                         results[sym] = {**cached, **clock, "cached": True}
                     else:
@@ -314,40 +418,44 @@ class MarketDataService:
         if not missing:
             return results
 
-        futures = {sym: self._executor.submit(self._fetch_quote_sync, sym) for sym in missing}
+        futures = {sym: self._executor.submit(self._fetch_quote_sync, sym, mkt) for sym in missing}
         for sym, future in futures.items():
+            key = (mkt, sym)
             try:
                 data = future.result(timeout=YF_TIMEOUT_SECONDS)
                 with self._lock:
-                    cache[sym] = data
-                    self._quote_cache[sym] = data
-                    self._stale_quotes[sym] = data
+                    cache[key] = data
+                    self._quote_cache[key] = data
+                    self._stale_quotes[key] = data
                 results[sym] = data
             except Exception as exc:
-                logger.warning("Batch quote fallback for %s: %s", sym, exc)
+                logger.warning("Batch quote fallback for %s (%s): %s", sym, mkt, exc)
                 with self._lock:
-                    stale = self._stale_quotes.get(sym)
+                    stale = self._stale_quotes.get(key)
                     if stale is not None:
                         results[sym] = {**stale, **clock, "cached": True, "stale": True}
         return results
 
-    def _fetch_history_sync(self, symbol: str, timeframe: str) -> dict[str, Any]:
+    def _fetch_history_sync(self, symbol: str, timeframe: str, market: MarketCode) -> dict[str, Any]:
         period, interval = TIMEFRAME_CONFIG[timeframe]
         last_error: Exception | None = None
+        use_prepost = market == "US" and timeframe in ("1D", "1W")
 
         for candidate in self._candidate_symbols(symbol):
             try:
                 ticker = yf.Ticker(candidate)
-                df = ticker.history(period=period, interval=interval, auto_adjust=False)
+                df = ticker.history(
+                    period=period, interval=interval, auto_adjust=False, prepost=use_prepost
+                )
 
-                # If 1D is empty (market closed, weekend, or holiday), grab 5d/5m and take the latest trading day
                 if timeframe == "1D" and (df is None or df.empty):
-                    df = ticker.history(period="5d", interval="5m", auto_adjust=False)
+                    df = ticker.history(
+                        period="5d", interval="5m", auto_adjust=False, prepost=use_prepost
+                    )
                     if df is not None and not df.empty:
                         latest_date = df.index[-1].date()
                         df = df[df.index.date == latest_date]
 
-                # Secondary fallback for illiquid/after-hours tickers
                 if df is None or df.empty:
                     df = ticker.history(period="1mo", interval="1d", auto_adjust=False)
 
@@ -390,6 +498,7 @@ class MarketDataService:
                 self._resolved_symbols[symbol] = candidate
                 return {
                     "symbol": symbol,
+                    "market": market,
                     "timeframe": timeframe,
                     "interval": interval,
                     "candles": candles,
@@ -403,19 +512,20 @@ class MarketDataService:
 
         raise ValueError(f"Chart history unavailable for {symbol} ({timeframe})" + (f": {last_error}" if last_error else ""))
 
-    def get_history(self, raw_symbol: str, timeframe: str = "1M") -> dict[str, Any]:
-        symbol = normalize_nse_symbol(raw_symbol)
+    def get_history(self, raw_symbol: str, timeframe: str = "1M", market: str = "IN") -> dict[str, Any]:
+        mkt = normalize_market(market)
+        symbol = normalize_symbol(raw_symbol, mkt)
         tf = timeframe.upper()
         if tf not in TIMEFRAME_CONFIG:
             tf = "1M"
 
-        cache_key = (symbol, tf)
+        cache_key = (mkt, symbol, tf)
         with self._lock:
             cached = self._history_cache.get(cache_key)
             if cached is not None:
                 return {**cached, "cached": True}
 
-        future = self._executor.submit(self._fetch_history_sync, symbol, tf)
+        future = self._executor.submit(self._fetch_history_sync, symbol, tf, mkt)
         try:
             data = future.result(timeout=YF_TIMEOUT_SECONDS)
             with self._lock:
@@ -423,14 +533,14 @@ class MarketDataService:
                 self._stale_history[cache_key] = data
             return data
         except (FuturesTimeout, Exception) as exc:
-            logger.warning("Falling back to stale history for %s %s: %s", symbol, tf, exc)
+            logger.warning("Falling back to stale history for %s %s (%s): %s", symbol, tf, mkt, exc)
             with self._lock:
                 stale = self._stale_history.get(cache_key)
                 if stale is not None:
                     return {**stale, "cached": True, "stale": True}
             raise ValueError(f"Unable to load chart history for {symbol}.")
 
-    def _search_yahoo_sync(self, query: str) -> list[dict[str, str]]:
+    def _search_yahoo_sync(self, query: str, market: MarketCode) -> list[dict[str, str]]:
         try:
             search = yf.Search(
                 query,
@@ -441,53 +551,63 @@ class MarketDataService:
                 timeout=4.0,
             )
             quotes = getattr(search, "quotes", None) or []
-            nse_items: list[dict[str, str]] = []
-            bse_items: list[dict[str, str]] = []
+            primary: list[dict[str, str]] = []
+            secondary: list[dict[str, str]] = []
+
             for item in quotes:
                 sym = str(item.get("symbol") or "").upper()
-                if not sym.endswith((".NS", ".BO")):
+                exch = str(item.get("exchange") or "").upper()
+                qtype = str(item.get("quoteType") or "").upper()
+                if qtype and qtype not in ("EQUITY", "ETF", ""):
                     continue
-                name = str(
-                    item.get("shortname")
-                    or item.get("longname")
-                    or sym.replace(".NS", "").replace(".BO", "")
-                )
-                entry = {
-                    "symbol": sym,
-                    "short": sym.replace(".NS", "").replace(".BO", ""),
-                    "name": name,
-                }
-                SYMBOL_NAME_MAP.setdefault(sym, name)
-                if sym.endswith(".NS"):
-                    nse_items.append(entry)
+
+                if market == "IN":
+                    if not sym.endswith((".NS", ".BO")):
+                        continue
+                    short = sym.replace(".NS", "").replace(".BO", "")
                 else:
-                    bse_items.append(entry)
-            return nse_items + bse_items
+                    if "." in sym or (exch and exch not in US_EXCHANGE_CODES):
+                        continue
+                    short = sym
+
+                name = str(item.get("shortname") or item.get("longname") or short)
+                entry = {"symbol": sym, "short": short, "name": name}
+                SYMBOL_NAME_MAP.setdefault(sym, name)
+
+                if market == "IN" and sym.endswith(".NS"):
+                    primary.append(entry)
+                elif market == "US" and exch in ("NMS", "NYQ"):
+                    primary.append(entry)
+                else:
+                    secondary.append(entry)
+            return primary + secondary
         except Exception as exc:
-            logger.debug("Yahoo search failed for %s: %s", query, exc)
+            logger.debug("Yahoo search failed for %s (%s): %s", query, market, exc)
             return []
 
-    def search_symbols(self, query: str) -> list[dict[str, str]]:
+    def search_symbols(self, query: str, market: str = "IN") -> list[dict[str, str]]:
+        mkt = normalize_market(market)
         q = query.strip().upper()
+        universe = POPULAR_US_UNIVERSE if mkt == "US" else POPULAR_NSE_UNIVERSE
         if not q:
-            return POPULAR_NSE_UNIVERSE[:8]
+            return universe[:8]
 
+        cache_key = (mkt, q)
         with self._lock:
-            cached = self._search_cache.get(q)
+            cached = self._search_cache.get(cache_key)
             if cached is not None:
                 return cached
 
         matches: list[dict[str, str]] = []
         seen: set[str] = set()
-        for item in POPULAR_NSE_UNIVERSE:
+        for item in universe:
             if q in item["symbol"] or q in item["short"] or q in item["name"].upper():
                 matches.append(item)
                 seen.add(item["symbol"])
 
-        # Query Yahoo Finance live search for any unlisted/new NSE stocks (e.g., ATHER, SWIGGY, MRF)
         if len(q) >= 2 and len(matches) < 5:
             try:
-                remote = self._executor.submit(self._search_yahoo_sync, q).result(timeout=4.5)
+                remote = self._executor.submit(self._search_yahoo_sync, q, mkt).result(timeout=4.5)
                 for item in remote:
                     if item["symbol"] not in seen:
                         matches.append(item)
@@ -495,28 +615,28 @@ class MarketDataService:
             except Exception:
                 pass
 
-        if not matches and len(q) >= 2:
-            normalized = normalize_nse_symbol(q)
+        if not matches and len(q) >= 1:
+            normalized = normalize_symbol(q, mkt)
             matches.append(
                 {
                     "symbol": normalized,
                     "short": normalized.replace(".NS", "").replace(".BO", ""),
-                    "name": f"NSE: {normalized}",
+                    "name": f"{'US' if mkt == 'US' else 'NSE'}: {normalized}",
                 }
             )
 
         result = matches[:10]
         with self._lock:
-            self._search_cache[q] = result
+            self._search_cache[cache_key] = result
         return result
 
     def warm_presets(self) -> None:
-        """Warm cache in background at startup so initial clicks are instantaneous."""
-        symbols = [p["symbol"] for p in PRESET_STOCKS]
+        """Warm IN + US presets in background at startup so initial clicks are instantaneous."""
         try:
-            self.get_quotes(symbols)
-            self.get_history(symbols[0], "1D")
-            self.get_history(symbols[0], "1M")
+            self.get_quotes([p["symbol"] for p in PRESET_STOCKS], market="IN")
+            self.get_quotes([p["symbol"] for p in US_PRESET_STOCKS], market="US")
+            self.get_history(PRESET_STOCKS[0]["symbol"], "1M", market="IN")
+            self.get_history(US_PRESET_STOCKS[0]["symbol"], "1M", market="US")
         except Exception as exc:
             logger.debug("Warmup partial failure (non-fatal): %s", exc)
         time.sleep(0)

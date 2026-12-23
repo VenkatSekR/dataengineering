@@ -1,20 +1,31 @@
-export function formatINR(value, { signed = false, decimals = 2 } = {}) {
+export function formatCurrency(
+  value,
+  { market = 'IN', signed = false, decimals = 2 } = {}
+) {
   const num = Number(value ?? 0);
-  if (!Number.isFinite(num)) return '₹0.00';
+  const isUS = String(market).toUpperCase() === 'US';
+  const symbol = isUS ? '$' : '₹';
+  const locale = isUS ? 'en-US' : 'en-IN';
+
+  if (!Number.isFinite(num)) return `${symbol}0.00`;
 
   const abs = Math.abs(num);
-  const formatted = abs.toLocaleString('en-IN', {
+  const formatted = abs.toLocaleString(locale, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
 
   if (signed) {
-    if (num > 0) return `+₹${formatted}`;
-    if (num < 0) return `-₹${formatted}`;
-    return `₹${formatted}`;
+    if (num > 0) return `+${symbol}${formatted}`;
+    if (num < 0) return `-${symbol}${formatted}`;
+    return `${symbol}${formatted}`;
   }
 
-  return num < 0 ? `-₹${formatted}` : `₹${formatted}`;
+  return num < 0 ? `-${symbol}${formatted}` : `${symbol}${formatted}`;
+}
+
+export function formatINR(value, options = {}) {
+  return formatCurrency(value, { ...options, market: 'IN' });
 }
 
 export function formatPercent(value, { signed = true } = {}) {
@@ -24,21 +35,28 @@ export function formatPercent(value, { signed = true } = {}) {
   return `${prefix}${num.toFixed(2)}%`;
 }
 
-export function formatVolume(vol) {
+export function formatVolume(vol, market = 'IN') {
   const num = Number(vol ?? 0);
   if (!Number.isFinite(num) || num <= 0) return '—';
+  if (String(market).toUpperCase() === 'US') {
+    if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
+    if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
+    if (num >= 1e3) return `${(num / 1e3).toFixed(1)}K`;
+    return num.toLocaleString('en-US');
+  }
   if (num >= 1e7) return `${(num / 1e7).toFixed(2)} Cr`;
   if (num >= 1e5) return `${(num / 1e5).toFixed(2)} L`;
   if (num >= 1e3) return `${(num / 1e3).toFixed(1)}K`;
   return num.toLocaleString('en-IN');
 }
 
-export function formatTimestampIST(isoString) {
+export function formatTimestampMarket(isoString, market = 'IN') {
   if (!isoString) return '—';
+  const isUS = String(market).toUpperCase() === 'US';
   try {
     const date = new Date(isoString);
-    return date.toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata',
+    return date.toLocaleString(isUS ? 'en-US' : 'en-IN', {
+      timeZone: isUS ? 'America/New_York' : 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -51,15 +69,20 @@ export function formatTimestampIST(isoString) {
   }
 }
 
-export function shortTicker(symbol) {
-  if (!symbol) return '';
-  return symbol.replace(/\.NS$/i, '');
+export function formatTimestampIST(isoString) {
+  return formatTimestampMarket(isoString, 'IN');
 }
 
-export function formatChartTimeIST(unixSeconds) {
+export function shortTicker(symbol) {
+  if (!symbol) return '';
+  return symbol.replace(/\.(NS|BO)$/i, '');
+}
+
+export function formatChartTimeMarket(unixSeconds, market = 'IN') {
+  const isUS = String(market).toUpperCase() === 'US';
   const date = new Date(Number(unixSeconds) * 1000);
-  return date.toLocaleString('en-IN', {
-    timeZone: 'Asia/Kolkata',
+  return date.toLocaleString(isUS ? 'en-US' : 'en-IN', {
+    timeZone: isUS ? 'America/New_York' : 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
@@ -68,19 +91,30 @@ export function formatChartTimeIST(unixSeconds) {
   });
 }
 
-export function formatChartTickIST(unixSeconds, tickMarkType) {
+export function formatChartTickMarket(unixSeconds, tickMarkType, market = 'IN') {
+  const isUS = String(market).toUpperCase() === 'US';
+  const tz = isUS ? 'America/New_York' : 'Asia/Kolkata';
+  const loc = isUS ? 'en-US' : 'en-IN';
   const date = new Date(Number(unixSeconds) * 1000);
   if (tickMarkType <= 2) {
-    return date.toLocaleDateString('en-IN', {
-      timeZone: 'Asia/Kolkata',
+    return date.toLocaleDateString(loc, {
+      timeZone: tz,
       day: '2-digit',
       month: 'short',
     });
   }
-  return date.toLocaleTimeString('en-IN', {
-    timeZone: 'Asia/Kolkata',
+  return date.toLocaleTimeString(loc, {
+    timeZone: tz,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   });
+}
+
+export function formatChartTimeIST(unixSeconds) {
+  return formatChartTimeMarket(unixSeconds, 'IN');
+}
+
+export function formatChartTickIST(unixSeconds, tickMarkType) {
+  return formatChartTickMarket(unixSeconds, tickMarkType, 'IN');
 }

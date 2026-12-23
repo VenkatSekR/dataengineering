@@ -12,7 +12,11 @@ import pandas as pd
 import yfinance as yf
 from cachetools import TTLCache
 
-from middleware.market import MarketDataService, normalize_nse_symbol
+from middleware.market import (
+    MarketDataService,
+    normalize_market,
+    normalize_symbol,
+)
 
 logger = logging.getLogger("velox.agent.research")
 
@@ -27,6 +31,19 @@ DEFAULT_ARENA_WATCHLIST = [
     "BHARTIARTL.NS",
     "ITC.NS",
     "ATHERENERG.NS",
+]
+
+DEFAULT_US_ARENA_WATCHLIST = [
+    "AAPL",
+    "NVDA",
+    "TSLA",
+    "MSFT",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "AMD",
+    "NFLX",
+    "PLTR",
 ]
 
 
@@ -64,12 +81,13 @@ class ResearchCollector:
     def __init__(self, market_service: MarketDataService) -> None:
         self._market = market_service
         self._lock = threading.RLock()
-        self._research_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=128, ttl=60)
+        self._research_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(maxsize=256, ttl=60)
         self._executor = ThreadPoolExecutor(max_workers=6, thread_name_prefix="research")
 
-    def _collect_one_sync(self, raw_symbol: str) -> dict[str, Any]:
-        symbol = normalize_nse_symbol(raw_symbol)
-        quote = self._market.get_quote(symbol)
+    def _collect_one_sync(self, raw_symbol: str, market: str = "IN") -> dict[str, Any]:
+        mkt = normalize_market(market)
+        symbol = normalize_symbol(raw_symbol, mkt)
+        quote = self._market.get_quote(symbol, market=mkt)
         resolved = quote.get("resolved_symbol") or symbol
 
         ticker = yf.Ticker(resolved)
@@ -112,7 +130,7 @@ class ResearchCollector:
         low_20d = round(float(df["Low"].tail(20).min()), 2) if "Low" in df.columns else price
 
         # Fundamentals (best-effort; never crash if Yahoo omits fields)
-        sector = "NSE Equity"
+        sector = "US Equity" if mkt == "US" else "NSE Equity"
         pe_ratio = None
         market_cap_cr = None
         high_52w = None
@@ -170,35 +188,36 @@ class ResearchCollector:
             "researched_at": datetime.now(timezone.utc).isoformat(),
         }
 
-    def collect(self, symbols: list[str]) -> list[dict[str, Any]]:
+    def collect(self, symbols: list[str], market: str = "IN") -> list[dict[str, Any]]:
+        mkt = normalize_market(market)
         results: list[dict[str, Any]] = []
         missing: list[str] = []
 
         with self._lock:
             for raw in symbols:
-                sym = normalize_nse_symbol(raw)
-                cached = self._research_cache.get(sym)
+                sym = normalize_symbol(raw, mkt)
+                key = (mkt, sym)
+                cached = self._research_cache.get(key)
                 if cached is not None:
                     results.append(cached)
                 else:
                     missing.append(sym)
 
         if missing:
-            futures = {sym: self._executor.submit(self._collect_one_sync, sym) for sym in missing}
+            futures = {sym: self._executor.submit(self._collect_one_sync, sym, mkt) for sym in missing}
             for sym, fut in futures.items():
                 try:
                     item = fut.result(timeout=10.0)
                     with self._lock:
-                        self._research_cache[sym] = item
+                        self._research_cache[(mkt, sym)] = item
                     results.append(item)
                 except (FuturesTimeout, Exception) as exc:
-                    logger.warning("Research collection skipped for %s: %s", sym, exc)
+                    logger.warning("Research collection skipped for %s (%s): %s", sym, mkt, exc)
 
-        # Preserve input symbol ordering
         by_sym = {r["symbol"]: r for r in results}
         ordered = []
         for raw in symbols:
-            sym = normalize_nse_symbol(raw)
+            sym = normalize_symbol(raw, mkt)
             if sym in by_sym:
                 ordered.append(by_sym[sym])
         return ordered

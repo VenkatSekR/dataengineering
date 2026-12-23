@@ -21,11 +21,13 @@ from backend.auth import AUTH_COOKIE_NAME, SESSION_TTL_SECONDS, AuthManager  # n
 from backend.portfolio import DEFAULT_STARTING_BALANCE, PortfolioStore  # noqa: E402
 from middleware import (  # noqa: E402
     PRESET_STOCKS,
+    US_PRESET_STOCKS,
     MarketDataService,
     configure_middleware,
     enrich_portfolio,
-    get_nse_market_clock,
-    normalize_nse_symbol,
+    get_market_clock,
+    normalize_market,
+    normalize_symbol,
 )
 
 logger = logging.getLogger("velox")
@@ -33,7 +35,18 @@ logger = logging.getLogger("velox")
 auth_manager = AuthManager()
 market_service = MarketDataService()
 portfolio_store = PortfolioStore()
-arena_manager = ArenaManager(portfolio_store, market_service)
+portfolio_us_store = PortfolioStore(
+    VELOX_ROOT / "backend" / "portfolio_us.json", currency_symbol="$"
+)
+arena_manager = ArenaManager(portfolio_store, market_service, market="IN")
+arena_us_manager = ArenaManager(portfolio_us_store, market_service, market="US")
+
+
+def _market_ctx(market: str):
+    mkt = normalize_market(market)
+    if mkt == "US":
+        return mkt, portfolio_us_store, arena_us_manager, US_PRESET_STOCKS
+    return mkt, portfolio_store, arena_manager, PRESET_STOCKS
 
 
 @asynccontextmanager
@@ -43,8 +56,10 @@ async def lifespan(_: FastAPI):
         logger.warning("Velox PIN initialized in backend/auth_config.json: %s", pin_hint)
     threading.Thread(target=market_service.warm_presets, daemon=True).start()
     arena_manager.start_autopilot_scheduler()
+    arena_us_manager.start_autopilot_scheduler()
     yield
     arena_manager.stop_autopilot_scheduler()
+    arena_us_manager.stop_autopilot_scheduler()
 
 
 app = FastAPI(title="Velox Paper Trading API", version="1.0.0", lifespan=lifespan)
@@ -143,11 +158,12 @@ def update_pin(payload: ChangePinRequest, request: Request):
 
 
 @app.get("/api/presets")
-def get_presets():
-    symbols = [p["symbol"] for p in PRESET_STOCKS]
-    quotes = market_service.get_quotes(symbols)
+def get_presets(market: str = Query(default="IN")):
+    mkt, _, _, preset_list = _market_ctx(market)
+    symbols = [p["symbol"] for p in preset_list]
+    quotes = market_service.get_quotes(symbols, market=mkt)
     items = []
-    for preset in PRESET_STOCKS:
+    for preset in preset_list:
         sym = preset["symbol"]
         q = quotes.get(sym, {})
         items.append(
@@ -158,55 +174,67 @@ def get_presets():
             }
         )
     return {
+        "market": mkt,
         "presets": items,
-        "market_clock": get_nse_market_clock(),
+        "market_clock": get_market_clock(mkt),
     }
 
 
 @app.get("/api/search")
-def search_stocks(q: str = Query(default="", max_length=40)):
-    return {"results": market_service.search_symbols(q)}
+def search_stocks(q: str = Query(default="", max_length=40), market: str = Query(default="IN")):
+    mkt = normalize_market(market)
+    return {"market": mkt, "results": market_service.search_symbols(q, market=mkt)}
 
 
 @app.get("/api/market/quote/{symbol}")
-def get_quote(symbol: str, force: bool = Query(default=False)):
+def get_quote(
+    symbol: str,
+    market: str = Query(default="IN"),
+    force: bool = Query(default=False),
+):
     try:
-        return market_service.get_quote(symbol, force=force)
+        return market_service.get_quote(symbol, market=market, force=force)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/market/quotes")
-def get_batch_quotes(symbols: str = Query(default="")):
+def get_batch_quotes(symbols: str = Query(default=""), market: str = Query(default="IN")):
     symbol_list = [s.strip() for s in symbols.split(",") if s.strip()]
     if not symbol_list:
         return {"quotes": {}}
-    return {"quotes": market_service.get_quotes(symbol_list)}
+    return {"quotes": market_service.get_quotes(symbol_list, market=market)}
 
 
 @app.get("/api/market/history/{symbol}")
-def get_history(symbol: str, timeframe: str = Query(default="1M")):
+def get_history(
+    symbol: str,
+    timeframe: str = Query(default="1M"),
+    market: str = Query(default="IN"),
+):
     try:
-        return market_service.get_history(symbol, timeframe)
+        return market_service.get_history(symbol, timeframe, market=market)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/portfolio")
-def get_portfolio():
-    snapshot = portfolio_store.get_snapshot()
-    data = enrich_portfolio(snapshot, market_service)
-    data["market_clock"] = get_nse_market_clock()
+def get_portfolio(market: str = Query(default="IN")):
+    mkt, store, _, _ = _market_ctx(market)
+    snapshot = store.get_snapshot()
+    data = enrich_portfolio(snapshot, market_service, market=mkt)
+    data["market_clock"] = get_market_clock(mkt)
     return data
 
 
 @app.post("/api/trade")
-def execute_trade(payload: TradeRequest):
+def execute_trade(payload: TradeRequest, market: str = Query(default="IN")):
     try:
-        ticker = normalize_nse_symbol(payload.ticker)
-        quote = market_service.get_quote(ticker)
+        mkt, store, _, _ = _market_ctx(market)
+        ticker = normalize_symbol(payload.ticker, mkt)
+        quote = market_service.get_quote(ticker, market=mkt)
         price = float(quote["price"])
-        order, snapshot = portfolio_store.execute_trade(
+        order, snapshot = store.execute_trade(
             ticker=ticker,
             side=payload.side,
             quantity=payload.quantity,
@@ -214,8 +242,8 @@ def execute_trade(payload: TradeRequest):
             price_source=str(quote.get("price_source") or "LIVE_MARKET"),
             market_status=str(quote.get("market_status") or "OPEN"),
         )
-        portfolio_data = enrich_portfolio(snapshot, market_service)
-        portfolio_data["market_clock"] = get_nse_market_clock()
+        portfolio_data = enrich_portfolio(snapshot, market_service, market=mkt)
+        portfolio_data["market_clock"] = get_market_clock(mkt)
         return {
             "order": order,
             "quote": quote,
@@ -245,44 +273,55 @@ class ArenaConfigRequest(BaseModel):
 
 
 @app.post("/api/portfolio/reset")
-def reset_portfolio(payload: ResetRequest):
+def reset_portfolio(payload: ResetRequest, market: str = Query(default="IN")):
     try:
-        snapshot = portfolio_store.reset(payload.starting_balance)
-        return {"portfolio": enrich_portfolio(snapshot, market_service)}
+        mkt, store, _, _ = _market_ctx(market)
+        snapshot = store.reset(payload.starting_balance)
+        data = enrich_portfolio(snapshot, market_service, market=mkt)
+        data["market_clock"] = get_market_clock(mkt)
+        return {"portfolio": data}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/arena")
-def get_arena():
-    return arena_manager.get_arena_state()
+def get_arena(market: str = Query(default="IN")):
+    _, _, mgr, _ = _market_ctx(market)
+    return mgr.get_arena_state()
 
 
 @app.post("/api/arena/run")
-def run_arena(payload: ArenaRunRequest):
+def run_arena(payload: ArenaRunRequest, market: str = Query(default="IN")):
     try:
-        return arena_manager.run_cycle(payload.competitor)
+        _, _, mgr, _ = _market_ctx(market)
+        return mgr.run_cycle(payload.competitor)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/arena/autopilot")
-def toggle_arena_autopilot(payload: ArenaAutopilotRequest):
-    return arena_manager.set_autopilot(payload.enabled, payload.interval_minutes)
+def toggle_arena_autopilot(payload: ArenaAutopilotRequest, market: str = Query(default="IN")):
+    _, _, mgr, _ = _market_ctx(market)
+    return mgr.set_autopilot(payload.enabled, payload.interval_minutes)
 
 
 @app.post("/api/arena/reset")
-def reset_arena(payload: ArenaResetRequest):
+def reset_arena(payload: ArenaResetRequest, market: str = Query(default="IN")):
     try:
-        return arena_manager.reset_arena(payload.target, payload.starting_balance)
+        _, _, mgr, _ = _market_ctx(market)
+        return mgr.reset_arena(payload.target, payload.starting_balance)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/arena/config")
-def update_arena_config(payload: ArenaConfigRequest):
+def update_arena_config(payload: ArenaConfigRequest, market: str = Query(default="IN")):
     try:
-        return arena_manager.update_config(
+        _, _, mgr, _ = _market_ctx(market)
+        if payload.gemini_api_key is not None:
+            arena_manager.update_config(gemini_api_key=payload.gemini_api_key)
+            arena_us_manager.update_config(gemini_api_key=payload.gemini_api_key)
+        return mgr.update_config(
             gemini_api_key=payload.gemini_api_key,
             watchlist=payload.watchlist,
         )

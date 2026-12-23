@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatINR } from '../utils/formatters';
+import { formatCurrency } from '../utils/formatters';
 
 export default function AnimatedNumber({
   value,
+  market = 'IN',
   signed = false,
   decimals = 2,
   className = '',
@@ -21,13 +22,12 @@ export default function AnimatedNumber({
       return;
     }
 
-    const duration = 360;
+    const duration = 320;
     const startTime = performance.now();
 
     const step = (now) => {
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / duration);
-      // Cubic ease-out for crisp Apple-like deceleration
       const eased = 1 - Math.pow(1 - progress, 3);
       const current = startValue + diff * eased;
       setDisplayValue(current);
@@ -49,7 +49,7 @@ export default function AnimatedNumber({
 
   return (
     <span className={`tabular-nums ${className}`}>
-      {formatINR(displayValue, { signed, decimals })}
+      {formatCurrency(displayValue, { market, signed, decimals })}
     </span>
   );
 }

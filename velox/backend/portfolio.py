@@ -19,8 +19,13 @@ def _now_ist_iso() -> str:
 class PortfolioStore:
     """In-memory portfolio state synced atomically to local portfolio.json on writes."""
 
-    def __init__(self, file_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        file_path: str | Path | None = None,
+        currency_symbol: str = "₹",
+    ) -> None:
         self._lock = threading.RLock()
+        self._currency_symbol = currency_symbol
         self._path = Path(file_path) if file_path else Path(__file__).resolve().parent / "portfolio.json"
         self._data: dict[str, Any] = self._load_or_init()
 
@@ -83,7 +88,8 @@ class PortfolioStore:
             if side == "BUY":
                 if order_total > cash + 1e-6:
                     raise ValueError(
-                        f"Insufficient cash: order requires ₹{order_total:,.2f}, available ₹{cash:,.2f}."
+                        f"Insufficient cash: order requires {self._currency_symbol}{order_total:,.2f}, "
+                        f"available {self._currency_symbol}{cash:,.2f}."
                     )
                 new_cash = round(max(0.0, cash - order_total), 2)
                 existing = positions.get(ticker)
@@ -146,7 +152,7 @@ class PortfolioStore:
 
     def reset(self, starting_balance: float = DEFAULT_STARTING_BALANCE) -> dict[str, Any]:
         if starting_balance <= 0 or starting_balance > 1_000_000_000:
-            raise ValueError("Starting balance must be between ₹1 and ₹1,00,00,00,000.")
+            raise ValueError(f"Starting balance must be between {self._currency_symbol}1 and {self._currency_symbol}1,000,000,000.")
         with self._lock:
             self._data = self._default_state(starting_balance)
             self._write_disk(self._data)

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-charts';
 import { Activity, CandlestickChart, TrendingUp } from 'lucide-react';
-import { SquashSegmentedControl } from './MotionPrimitives';
+import { SpotlightCard, SquashSegmentedControl } from './MotionPrimitives';
 import {
-  formatChartTickIST,
-  formatChartTimeIST,
-  formatINR,
+  formatChartTickMarket,
+  formatChartTimeMarket,
+  formatCurrency,
   formatPercent,
   formatVolume,
   shortTicker,
@@ -24,6 +24,7 @@ const CHART_TYPE_OPTIONS = [
 ];
 
 export default function TradingChart({
+  market = 'IN',
   symbol,
   quote,
   candles,
@@ -42,9 +43,8 @@ export default function TradingChart({
   const prevSymbolRef = useRef(symbol);
 
   const [chartType, setChartType] = useState('candles');
-  const [tickFlash, setTickFlash] = useState(null); // 'up' | 'down' | null
+  const [tickFlash, setTickFlash] = useState(null);
 
-  // Light Apple-themed TradingView Lightweight Charts initialization
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -97,15 +97,12 @@ export default function TradingChart({
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 6,
-        tickMarkFormatter: (time, tickMarkType) => formatChartTickIST(time, tickMarkType),
+        tickMarkFormatter: (time, tickMarkType) =>
+          formatChartTickMarket(time, tickMarkType, market),
       },
       localization: {
-        timeFormatter: (time) => formatChartTimeIST(time),
-        priceFormatter: (price) =>
-          `₹${Number(price).toLocaleString('en-IN', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })}`,
+        timeFormatter: (time) => formatChartTimeMarket(time, market),
+        priceFormatter: (price) => formatCurrency(price, { market }),
       },
     });
 
@@ -137,7 +134,7 @@ export default function TradingChart({
       volumeSeriesRef.current = null;
       avgPriceLineRef.current = null;
     };
-  }, []);
+  }, [market]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -172,7 +169,7 @@ export default function TradingChart({
         lineWidth: 2,
       });
     }
-  }, [chartType]);
+  }, [chartType, market]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -229,7 +226,7 @@ export default function TradingChart({
       secondsVisible: false,
     });
     chart.timeScale().fitContent();
-  }, [candles, chartType, timeframe]);
+  }, [candles, chartType, timeframe, market]);
 
   useEffect(() => {
     const series = mainSeriesRef.current;
@@ -262,7 +259,6 @@ export default function TradingChart({
   const isPositive = change >= 0;
   const hasCandles = Boolean(candles && candles.length > 0);
 
-  // StockGro-like live price tick flash + live rightmost candle update
   useEffect(() => {
     if (prevSymbolRef.current !== symbol) {
       prevSymbolRef.current = symbol;
@@ -279,7 +275,6 @@ export default function TradingChart({
       const timer = setTimeout(() => setTickFlash(null), 650);
       prevPriceRef.current = livePrice;
 
-      // Update rightmost candle/area point live without resetting zoom
       const series = mainSeriesRef.current;
       const lastBar = candles?.[candles.length - 1];
       if (series && lastBar) {
@@ -296,7 +291,7 @@ export default function TradingChart({
             series.update({ time: lastBar.time, value: livePrice });
           }
         } catch {
-          // ignore if series hasn't loaded data yet
+          // ignore
         }
       }
       return () => clearTimeout(timer);
@@ -305,142 +300,152 @@ export default function TradingChart({
     prevPriceRef.current = livePrice;
   }, [quote?.price, symbol, candles, chartType]);
 
+  const marketLabel = market === 'US' ? 'US Equities (ET)' : 'NSE India';
+  const feedLabel = marketClock?.market_open
+    ? marketClock.market_status === 'OPEN'
+      ? 'Live Market Feed'
+      : `Extended / 23/5 Feed (${marketClock.market_status})`
+    : `Closing Price${quote?.as_of_date ? ` (${quote.as_of_date})` : ''}`;
+
   return (
-    <section className="glass-panel flex flex-col rounded-2xl p-3.5 sm:p-5 h-full">
-      {/* Chart Top Header */}
-      <div className="flex flex-col gap-2.5 border-b border-slate-900/[0.07] pb-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-semibold tracking-tight text-slate-900">
-              {shortTicker(symbol)}
-            </h1>
-            <span className="rounded-md bg-slate-900/[0.06] px-2 py-0.5 text-[11px] font-mono text-slate-600">
-              {symbol}
-            </span>
-            {position && position.quantity > 0 && (
-              <span className="rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 border border-sky-500/25">
-                Holding {position.quantity} @ {formatINR(position.avg_buy_price)}
+    <SpotlightCard className="h-full">
+      <section className="glass-panel flex flex-col rounded-2xl p-3.5 sm:p-5 h-full">
+        {/* Chart Top Header */}
+        <div className="flex flex-col gap-2.5 border-b border-slate-900/[0.07] pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+                {shortTicker(symbol)}
+              </h1>
+              <span className="rounded-md bg-slate-900/[0.06] px-2 py-0.5 text-[11px] font-mono text-slate-600">
+                {symbol}
               </span>
-            )}
-            {isRefreshing && (
-              <span
-                className="inline-flex items-center gap-1 text-[10px] text-slate-500"
-                title="Syncing live market data in background"
-              >
-                <Activity className="h-3 w-3 text-emerald-600 animate-pulse" />
-                Live
+              {position && position.quantity > 0 && (
+                <span
+                  key={`${symbol}-${position.quantity}`}
+                  className="animate-badge-pop rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 border border-sky-500/25"
+                >
+                  Holding {position.quantity} @ {formatCurrency(position.avg_buy_price, { market })}
+                </span>
+              )}
+              {isRefreshing && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] text-slate-500"
+                  title="Syncing live market data in background"
+                >
+                  <Activity className="h-3 w-3 text-emerald-600 animate-pulse" />
+                  Live
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {quote?.name || shortTicker(symbol)} · {marketLabel} ·{' '}
+              <span className={marketClock?.market_open ? 'text-emerald-600 font-medium' : 'text-slate-500'}>
+                {feedLabel}
               </span>
-            )}
+            </p>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {quote?.name || shortTicker(symbol)} · NSE India ·{' '}
-            <span className={marketClock?.market_open ? 'text-emerald-600 font-medium' : 'text-slate-500'}>
-              {marketClock?.market_open
-                ? 'Live Market Feed'
-                : `Closing Price${quote?.as_of_date ? ` (${quote.as_of_date})` : ''}`}
-            </span>
-          </p>
-        </div>
 
-        {/* Live Quote Summary with Skeleton Handoff */}
-        <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end sm:gap-4">
-          <div className="text-left sm:text-right">
-            {price > 0 ? (
-              <>
-                <div
-                  className={`inline-block rounded-lg px-2 py-0.5 text-xl sm:text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-300 ${
-                    tickFlash === 'up'
-                      ? 'bg-emerald-500/15 text-emerald-700'
-                      : tickFlash === 'down'
-                        ? 'bg-rose-500/15 text-rose-700'
-                        : 'text-slate-900'
-                  }`}
-                >
-                  {formatINR(price)}
+          {/* Live Quote Summary with Skeleton Handoff & Tick Flash */}
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end sm:gap-4">
+            <div className="text-left sm:text-right">
+              {price > 0 ? (
+                <>
+                  <div
+                    className={`inline-block rounded-lg px-2 py-0.5 text-xl sm:text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-250 ${
+                      tickFlash === 'up'
+                        ? 'bg-emerald-500/15 text-emerald-700'
+                        : tickFlash === 'down'
+                          ? 'bg-rose-500/15 text-rose-700'
+                          : 'text-slate-900'
+                    }`}
+                  >
+                    {formatCurrency(price, { market })}
+                  </div>
+                  <div
+                    className={`text-xs font-semibold tabular-nums ${
+                      isPositive ? 'text-emerald-600' : 'text-rose-600'
+                    }`}
+                  >
+                    {formatCurrency(change, { market, signed: true })} ({formatPercent(changePct)})
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="skeleton-shimmer h-7 w-28 rounded-lg" />
+                  <div className="skeleton-shimmer h-3.5 w-24 rounded-md sm:ml-auto" />
                 </div>
-                <div
-                  className={`text-xs font-semibold tabular-nums ${
-                    isPositive ? 'text-emerald-600' : 'text-rose-600'
-                  }`}
-                >
-                  {formatINR(change, { signed: true })} ({formatPercent(changePct)})
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 border-l border-slate-900/[0.08] pl-3 sm:pl-4 text-xs">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">High</div>
+                <div className="font-mono text-slate-700 tabular-nums">
+                  {quote?.day_high ? formatCurrency(quote.day_high, { market }) : '—'}
                 </div>
-              </>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="skeleton-shimmer h-7 w-28 rounded-lg" />
-                <div className="skeleton-shimmer h-3.5 w-24 rounded-md sm:ml-auto" />
               </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3 border-l border-slate-900/[0.08] pl-3 sm:pl-4 text-xs">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">High</div>
-              <div className="font-mono text-slate-700 tabular-nums">
-                {quote?.day_high ? formatINR(quote.day_high) : '—'}
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Low</div>
+                <div className="font-mono text-slate-700 tabular-nums">
+                  {quote?.day_low ? formatCurrency(quote.day_low, { market }) : '—'}
+                </div>
               </div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Low</div>
-              <div className="font-mono text-slate-700 tabular-nums">
-                {quote?.day_low ? formatINR(quote.day_low) : '—'}
-              </div>
-            </div>
-            <div className="hidden sm:block">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Vol</div>
-              <div className="font-mono text-slate-700 tabular-nums">
-                {formatVolume(quote?.volume)}
+              <div className="hidden sm:block">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Vol</div>
+                <div className="font-mono text-slate-700 tabular-nums">
+                  {formatVolume(quote?.volume, market)}
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Squash Segmented Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-        <SquashSegmentedControl
-          size="sm"
-          options={TIMEFRAME_OPTIONS}
-          value={timeframe}
-          onChange={onTimeframeChange}
-        />
+        {/* Squash & Stretch Segmented Controls Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+          <SquashSegmentedControl
+            size="sm"
+            options={TIMEFRAME_OPTIONS}
+            value={timeframe}
+            onChange={onTimeframeChange}
+          />
 
-        <SquashSegmentedControl
-          size="sm"
-          options={CHART_TYPE_OPTIONS}
-          value={chartType}
-          onChange={setChartType}
-        />
-      </div>
-
-      {/* TradingView Chart Canvas + Smooth Skeleton Handoff */}
-      <div className="relative flex-1 w-full h-[290px] sm:h-[380px] lg:h-[430px]">
-        <div
-          ref={containerRef}
-          className={`h-full w-full transition-opacity duration-300 ${
-            hasCandles ? 'opacity-100' : 'opacity-0'
-          }`}
-        />
-
-        <div
-          aria-hidden={hasCandles}
-          className={`pointer-events-none absolute inset-0 flex flex-col justify-end gap-3 p-2 transition-opacity duration-300 ${
-            hasCandles ? 'opacity-0' : 'opacity-100'
-          }`}
-        >
-          <div className="flex-1 flex items-end gap-2 px-2 pb-4">
-            {[45, 62, 54, 76, 68, 84, 71, 88, 63, 79, 92, 74].map((h, idx) => (
-              <div
-                key={idx}
-                style={{ height: `${h}%` }}
-                className="skeleton-shimmer flex-1 rounded-lg"
-              />
-            ))}
-          </div>
-          <div className="skeleton-shimmer h-8 w-full rounded-xl" />
+          <SquashSegmentedControl
+            size="sm"
+            options={CHART_TYPE_OPTIONS}
+            value={chartType}
+            onChange={setChartType}
+          />
         </div>
-      </div>
-    </section>
+
+        {/* TradingView Chart Canvas + Smooth Skeleton Handoff */}
+        <div className="relative flex-1 w-full h-[290px] sm:h-[380px] lg:h-[430px]">
+          <div
+            ref={containerRef}
+            className={`h-full w-full transition-opacity duration-300 ${
+              hasCandles ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+
+          <div
+            aria-hidden={hasCandles}
+            className={`pointer-events-none absolute inset-0 flex flex-col justify-end gap-3 p-2 transition-opacity duration-300 ${
+              hasCandles ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            <div className="flex-1 flex items-end gap-2 px-2 pb-4">
+              {[45, 62, 54, 76, 68, 84, 71, 88, 63, 79, 92, 74].map((h, idx) => (
+                <div
+                  key={idx}
+                  style={{ height: `${h}%` }}
+                  className="skeleton-shimmer flex-1 rounded-lg"
+                />
+              ))}
+            </div>
+            <div className="skeleton-shimmer h-8 w-full rounded-xl" />
+          </div>
+        </div>
+      </section>
+    </SpotlightCard>
   );
 }

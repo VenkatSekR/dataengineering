@@ -25,13 +25,19 @@ def _build_gemini_prompt(
     cash_balance: float,
     total_equity: float,
     positions: dict[str, Any],
+    market: str = "IN",
 ) -> str:
+    is_us = str(market).upper() == "US"
+    curr = "$" if is_us else "₹"
+    mkt_label = "US Equities (NYSE/NASDAQ)" if is_us else "Indian NSE Equities"
+    sample_ticker = "AAPL" if is_us else "RELIANCE.NS"
+
     compact_market = [
         {
             "symbol": item["symbol"],
             "name": item["name"],
             "sector": item.get("sector"),
-            "price_inr": item["price"],
+            ("price_usd" if is_us else "price_inr"): item["price"],
             "day_change_pct": item.get("day_change_percent"),
             "sma_20": item.get("sma_20"),
             "sma_50": item.get("sma_50"),
@@ -55,15 +61,15 @@ def _build_gemini_prompt(
     }
 
     return (
-        "You are Velox AI, an Indian NSE equity research portfolio manager running a disciplined "
+        f"You are Velox AI, a {mkt_label} research portfolio manager running a disciplined "
         "paper-trading simulation.\n"
-        f"Available Cash: ₹{cash_balance:,.2f} | Total Equity: ₹{total_equity:,.2f}\n"
+        f"Available Cash: {curr}{cash_balance:,.2f} | Total Equity: {curr}{total_equity:,.2f}\n"
         f"Current Open Positions: {json.dumps(held_summary)}\n"
-        f"Live NSE Market Research Data:\n{json.dumps(compact_market, indent=2)}\n\n"
+        f"Live {mkt_label} Market Research Data:\n{json.dumps(compact_market, indent=2)}\n\n"
         "Analyze fundamentals (P/E, 52W positioning, sector), technicals (SMA20/50, RSI-14, momentum), "
         "and headlines. Propose at most 2 BUY decisions and any justified SELL exits on held positions.\n"
         "Return ONLY valid JSON matching this exact schema:\n"
-        '{"decisions": [{"ticker": "RELIANCE.NS", "action": "BUY"|"SELL"|"HOLD", '
+        f'{{"decisions": [{{"ticker": "{sample_ticker}", "action": "BUY"|"SELL"|"HOLD", '
         '"allocation_pct": 12, "confidence": 78, "thesis": "2-sentence research rationale", '
         '"risk_note": "1-sentence key risk"}]}'
     )
@@ -213,8 +219,9 @@ def run_ai_research_cycle(
     store: PortfolioStore,
     research_items: list[dict[str, Any]],
     api_key: str | None = None,
+    market: str = "IN",
 ) -> dict[str, Any]:
-    """Run Gemini AI (or fallback) market research cycle on portfolio_ai.json."""
+    """Run Gemini AI (or fallback) market research cycle."""
     snapshot = store.get_snapshot()
     cash = float(snapshot["cash_balance"])
     positions = snapshot.get("positions", {})
@@ -233,7 +240,9 @@ def run_ai_research_cycle(
 
     if effective_key:
         try:
-            prompt = _build_gemini_prompt(research_items, cash, total_equity, positions)
+            prompt = _build_gemini_prompt(
+                research_items, cash, total_equity, positions, market=market
+            )
             raw_decisions, used_model = _call_gemini(prompt, effective_key)
             engine_label = f"Gemini AI ({used_model})"
         except Exception as exc:

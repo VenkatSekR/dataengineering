@@ -8,9 +8,9 @@ import ResetModal from './components/ResetModal';
 import TopNavbar from './components/TopNavbar';
 import TradePanel from './components/TradePanel';
 import TradingChart from './components/TradingChart';
-import { formatINR, shortTicker } from './utils/formatters';
+import { formatCurrency, shortTicker } from './utils/formatters';
 
-const DEFAULT_PRESETS = [
+const DEFAULT_IN_PRESETS = [
   { symbol: 'RELIANCE.NS', short: 'RELIANCE', name: 'Reliance Industries Ltd' },
   { symbol: 'TCS.NS', short: 'TCS', name: 'Tata Consultancy Services Ltd' },
   { symbol: 'INFY.NS', short: 'INFY', name: 'Infosys Ltd' },
@@ -18,14 +18,40 @@ const DEFAULT_PRESETS = [
   { symbol: 'TATAMOTORS.NS', short: 'TATAMOTORS', name: 'Tata Motors Ltd' },
 ];
 
+const DEFAULT_US_PRESETS = [
+  { symbol: 'AAPL', short: 'AAPL', name: 'Apple Inc.' },
+  { symbol: 'NVDA', short: 'NVDA', name: 'NVIDIA Corp.' },
+  { symbol: 'TSLA', short: 'TSLA', name: 'Tesla, Inc.' },
+  { symbol: 'MSFT', short: 'MSFT', name: 'Microsoft Corp.' },
+  { symbol: 'AMZN', short: 'AMZN', name: 'Amazon.com, Inc.' },
+];
+
 const LIVE_QUOTE_POLL_MS = 2500;
 const LIVE_PORTFOLIO_POLL_MS = 5000;
 const CLOSED_POLL_MS = 15000;
-const NAV_STORAGE_KEY = 'velox_nav_state';
+const NAV_STORAGE_KEY = 'velox_nav_state_v2';
+const VALID_MARKETS = new Set(['IN', 'US']);
 const VALID_PAGES = new Set(['terminal', 'portfolio', 'arena']);
 const VALID_TFS = new Set(['1D', '1W', '1M', '1Y']);
 
+function emptyPortfolio(market = 'IN') {
+  return {
+    market,
+    currency: market === 'US' ? 'USD' : 'INR',
+    starting_balance: 100000,
+    cash_balance: 100000,
+    invested_value: 0,
+    market_value: 0,
+    total_equity: 100000,
+    unrealized_pnl: 0,
+    unrealized_pnl_pct: 0,
+    positions: [],
+    orders: [],
+  };
+}
+
 function readInitialNavState() {
+  let market = 'IN';
   let page = 'terminal';
   let symbol = 'RELIANCE.NS';
   let tf = '1M';
@@ -34,8 +60,13 @@ function readInitialNavState() {
     const rawSaved = localStorage.getItem(NAV_STORAGE_KEY);
     if (rawSaved) {
       const parsed = JSON.parse(rawSaved);
+      if (VALID_MARKETS.has(parsed.market)) market = parsed.market;
       if (VALID_PAGES.has(parsed.page)) page = parsed.page;
-      if (typeof parsed.symbol === 'string' && parsed.symbol.trim()) symbol = parsed.symbol.trim().toUpperCase();
+      if (typeof parsed.symbol === 'string' && parsed.symbol.trim()) {
+        symbol = parsed.symbol.trim().toUpperCase();
+      } else {
+        symbol = market === 'US' ? 'AAPL' : 'RELIANCE.NS';
+      }
       if (VALID_TFS.has(parsed.tf)) tf = parsed.tf;
     }
   } catch {
@@ -45,10 +76,16 @@ function readInitialNavState() {
   try {
     const hash = window.location.hash.replace(/^#/, '');
     if (hash) {
-      const [hPage, hQuery] = hash.split('?');
-      if (VALID_PAGES.has(hPage)) page = hPage;
-      if (hQuery) {
-        const params = new URLSearchParams(hQuery);
+      const [pathPart, queryPart] = hash.split('?');
+      const segments = pathPart.split('/').filter(Boolean);
+      if (segments.length >= 2 && VALID_MARKETS.has(segments[0].toUpperCase())) {
+        market = segments[0].toUpperCase();
+        if (VALID_PAGES.has(segments[1])) page = segments[1];
+      } else if (segments.length === 1 && VALID_PAGES.has(segments[0])) {
+        page = segments[0];
+      }
+      if (queryPart) {
+        const params = new URLSearchParams(queryPart);
         const s = params.get('symbol');
         const t = params.get('tf');
         if (s && s.trim()) symbol = s.trim().toUpperCase();
@@ -59,10 +96,10 @@ function readInitialNavState() {
     // ignore hash errors
   }
 
-  return { page, symbol, tf };
+  return { market, page, symbol, tf };
 }
 
-function computeLocalISTClock() {
+function computeLocalClock(market = 'IN') {
   const now = new Date();
   const istParts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
@@ -73,23 +110,80 @@ function computeLocalISTClock() {
     hour12: false,
   }).formatToParts(now);
 
-  const part = (type) => istParts.find((p) => p.type === type)?.value || '';
-  const weekday = part('weekday');
-  const hh = Number(part('hour'));
-  const mm = Number(part('minute'));
-  const ss = part('second');
-  const isWeekday = !['Sat', 'Sun'].includes(weekday);
-  const totalMins = hh * 60 + mm;
+  const partVal = (parts, type) => parts.find((p) => p.type === type)?.value || '';
+  const istHh = Number(partVal(istParts, 'hour'));
+  const istMm = Number(partVal(istParts, 'minute'));
+  const istSs = partVal(istParts, 'second');
+  const istTimeStr = `${String(istHh).padStart(2, '0')}:${String(istMm).padStart(2, '0')}:${istSs} IST`;
 
-  const marketOpen = isWeekday && totalMins >= 9 * 60 + 15 && totalMins < 15 * 60 + 30;
-  const preOpen = isWeekday && totalMins >= 9 * 60 && totalMins < 9 * 60 + 15;
-  const status = marketOpen ? 'OPEN' : preOpen ? 'PRE_OPEN' : 'CLOSED';
+  if (market === 'IN') {
+    const wd = partVal(istParts, 'weekday');
+    const isWeekday = !['Sat', 'Sun'].includes(wd);
+    const totalMins = istHh * 60 + istMm;
+    const marketOpen = isWeekday && totalMins >= 9 * 60 + 15 && totalMins < 15 * 60 + 30;
+    const preOpen = isWeekday && totalMins >= 9 * 60 && totalMins < 9 * 60 + 15;
+    const status = marketOpen ? 'OPEN' : preOpen ? 'PRE_OPEN' : 'CLOSED';
+    return {
+      market: 'IN',
+      market_open: marketOpen,
+      market_status: status,
+      price_source: marketOpen ? 'LIVE_MARKET' : 'CLOSING_PRICE',
+      local_time: istTimeStr,
+      ist_time: istTimeStr,
+    };
+  }
+
+  const etParts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZoneName: 'short',
+    hour12: false,
+  }).formatToParts(now);
+
+  const wd = partVal(etParts, 'weekday');
+  const etHh = Number(partVal(etParts, 'hour')) % 24;
+  const etMm = Number(partVal(etParts, 'minute'));
+  const etSs = partVal(etParts, 'second');
+  const tzName = partVal(etParts, 'timeZoneName') || 'ET';
+  const mins = etHh * 60 + etMm;
+
+  const isWeekendClosed =
+    (wd === 'Fri' && mins >= 20 * 60) || wd === 'Sat' || (wd === 'Sun' && mins < 21 * 60);
+  const isMaintenance =
+    ['Mon', 'Tue', 'Wed', 'Thu'].includes(wd) && mins >= 20 * 60 && mins < 21 * 60;
+  const isWeekday = !['Sat', 'Sun'].includes(wd);
+
+  let marketOpen = true;
+  let status = 'OVERNIGHT_23_5';
+  let priceSource = 'EXTENDED_HOURS';
+
+  if (isWeekendClosed) {
+    marketOpen = false;
+    status = 'CLOSED';
+    priceSource = 'CLOSING_PRICE';
+  } else if (isMaintenance) {
+    marketOpen = false;
+    status = 'PAUSE';
+    priceSource = 'CLOSING_PRICE';
+  } else if (isWeekday && mins >= 9 * 60 + 30 && mins < 16 * 60) {
+    status = 'OPEN';
+    priceSource = 'LIVE_MARKET';
+  } else if (isWeekday && mins >= 4 * 60 && mins < 9 * 60 + 30) {
+    status = 'PRE_MARKET';
+  } else if (isWeekday && mins >= 16 * 60 && mins < 20 * 60) {
+    status = 'AFTER_HOURS';
+  }
 
   return {
+    market: 'US',
     market_open: marketOpen,
     market_status: status,
-    price_source: marketOpen ? 'LIVE_MARKET' : 'CLOSING_PRICE',
-    ist_time: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${ss} IST`,
+    price_source: priceSource,
+    local_time: `${String(etHh).padStart(2, '0')}:${String(etMm).padStart(2, '0')}:${etSs} ${tzName}`,
+    ist_time: istTimeStr,
   };
 }
 
@@ -98,24 +192,20 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
 
+  const [market, setMarket] = useState(initialNav.market); // 'IN' | 'US'
   const [activePage, setActivePage] = useState(initialNav.page); // 'terminal' | 'portfolio' | 'arena'
   const [activeSymbol, setActiveSymbol] = useState(initialNav.symbol);
   const [timeframe, setTimeframe] = useState(initialNav.tf);
+  const symbolByMarketRef = useRef({
+    IN: initialNav.market === 'IN' ? initialNav.symbol : 'RELIANCE.NS',
+    US: initialNav.market === 'US' ? initialNav.symbol : 'AAPL',
+  });
 
   const [arena, setArena] = useState(null);
-
-  const [presets, setPresets] = useState(DEFAULT_PRESETS);
-  const [portfolio, setPortfolio] = useState({
-    starting_balance: 100000,
-    cash_balance: 100000,
-    invested_value: 0,
-    market_value: 0,
-    total_equity: 100000,
-    unrealized_pnl: 0,
-    unrealized_pnl_pct: 0,
-    positions: [],
-    orders: [],
-  });
+  const [presets, setPresets] = useState(
+    initialNav.market === 'US' ? DEFAULT_US_PRESETS : DEFAULT_IN_PRESETS
+  );
+  const [portfolio, setPortfolio] = useState(() => emptyPortfolio(initialNav.market));
 
   const quoteCacheRef = useRef(new Map());
   const historyCacheRef = useRef(new Map());
@@ -124,10 +214,24 @@ export default function App() {
   const [activeCandles, setActiveCandles] = useState([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState('');
-  const [marketClock, setMarketClock] = useState(() => computeLocalISTClock());
+  const [marketClock, setMarketClock] = useState(() => computeLocalClock(initialNav.market));
   const [resetOpen, setResetOpen] = useState(false);
   const [resetScope, setResetScope] = useState('all');
   const [toasts, setToasts] = useState([]);
+
+  const marketRef = useRef(market);
+  const activeSymbolRef = useRef(activeSymbol);
+  const timeframeRef = useRef(timeframe);
+  useEffect(() => {
+    marketRef.current = market;
+  }, [market]);
+  useEffect(() => {
+    activeSymbolRef.current = activeSymbol;
+    symbolByMarketRef.current[marketRef.current] = activeSymbol;
+  }, [activeSymbol]);
+  useEffect(() => {
+    timeframeRef.current = timeframe;
+  }, [timeframe]);
 
   const pushToast = useCallback((type, title, message) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -148,28 +252,30 @@ export default function App() {
     setLastSyncedAt(`${nowStr} IST`);
   }, []);
 
-  // Persist current page, symbol, and timeframe across refreshes & Safari reloads
+  // Persist market, page, symbol, and timeframe across refreshes
   useEffect(() => {
     try {
       localStorage.setItem(
         NAV_STORAGE_KEY,
-        JSON.stringify({ page: activePage, symbol: activeSymbol, tf: timeframe })
+        JSON.stringify({ market, page: activePage, symbol: activeSymbol, tf: timeframe })
       );
+      const mLower = market.toLowerCase();
       const nextHash =
         activePage === 'terminal'
-          ? `#terminal?symbol=${encodeURIComponent(activeSymbol)}&tf=${timeframe}`
-          : `#${activePage}`;
+          ? `#${mLower}/terminal?symbol=${encodeURIComponent(activeSymbol)}&tf=${timeframe}`
+          : `#${mLower}/${activePage}`;
       if (window.location.hash !== nextHash) {
         window.history.replaceState(null, '', nextHash);
       }
     } catch {
       // ignore
     }
-  }, [activePage, activeSymbol, timeframe]);
+  }, [market, activePage, activeSymbol, timeframe]);
 
   useEffect(() => {
     const onHashChange = () => {
       const next = readInitialNavState();
+      setMarket(next.market);
       setActivePage(next.page);
       setActiveSymbol(next.symbol);
       setTimeframe(next.tf);
@@ -178,13 +284,14 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Live 1-second IST India NSE market clock tick
+  // 1-second market clock tick
   useEffect(() => {
+    setMarketClock(computeLocalClock(market));
     const id = setInterval(() => {
-      setMarketClock(computeLocalISTClock());
+      setMarketClock(computeLocalClock(marketRef.current));
     }, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [market]);
 
   useEffect(() => {
     let active = true;
@@ -214,15 +321,32 @@ export default function App() {
     setAuthenticated(false);
   }, []);
 
+  const handleChangeMarket = useCallback((nextMarket) => {
+    const normalized = nextMarket === 'US' ? 'US' : 'IN';
+    if (normalized === marketRef.current) return;
+    const targetSymbol =
+      symbolByMarketRef.current[normalized] || (normalized === 'US' ? 'AAPL' : 'RELIANCE.NS');
+    setMarket(normalized);
+    setPresets(normalized === 'US' ? DEFAULT_US_PRESETS : DEFAULT_IN_PRESETS);
+    setActiveSymbol(targetSymbol);
+    setPortfolio(emptyPortfolio(normalized));
+    setArena(null);
+    setActiveQuote(quoteCacheRef.current.get(`${normalized}::${targetSymbol}`) || null);
+    setActiveCandles(
+      historyCacheRef.current.get(`${normalized}::${targetSymbol}::${timeframeRef.current}`) || []
+    );
+  }, []);
+
   const fetchArena = useCallback(async () => {
     if (!authenticated) return;
+    const mkt = marketRef.current;
     try {
-      const res = await fetch('/api/arena', { credentials: 'same-origin' });
+      const res = await fetch(`/api/arena?market=${mkt}`, { credentials: 'same-origin' });
       if (res.status === 401) {
         setAuthenticated(false);
         return;
       }
-      if (res.ok) {
+      if (res.ok && mkt === marketRef.current) {
         setArena(await res.json());
       }
     } catch {
@@ -232,15 +356,17 @@ export default function App() {
 
   const fetchPresetsAndPortfolio = useCallback(async () => {
     if (!authenticated) return;
+    const mkt = marketRef.current;
     try {
       const [presetsRes, portfolioRes] = await Promise.all([
-        fetch('/api/presets', { credentials: 'same-origin' }),
-        fetch('/api/portfolio', { credentials: 'same-origin' }),
+        fetch(`/api/presets?market=${mkt}`, { credentials: 'same-origin' }),
+        fetch(`/api/portfolio?market=${mkt}`, { credentials: 'same-origin' }),
       ]);
       if (presetsRes.status === 401 || portfolioRes.status === 401) {
         setAuthenticated(false);
         return;
       }
+      if (mkt !== marketRef.current) return;
       if (presetsRes.ok) {
         const data = await presetsRes.json();
         if (Array.isArray(data.presets) && data.presets.length > 0) {
@@ -248,30 +374,21 @@ export default function App() {
         }
       }
       if (portfolioRes.ok) {
-        const pData = await portfolioRes.json();
-        setPortfolio(pData);
+        setPortfolio(await portfolioRes.json());
       }
       markSynced();
     } catch {
-      // Silent background retry on next 15s tick
+      // silent
     }
   }, [authenticated, markSynced]);
 
-  const activeSymbolRef = useRef(activeSymbol);
-  const timeframeRef = useRef(timeframe);
-  useEffect(() => {
-    activeSymbolRef.current = activeSymbol;
-  }, [activeSymbol]);
-  useEffect(() => {
-    timeframeRef.current = timeframe;
-  }, [timeframe]);
-
   const fetchSymbolData = useCallback(
-    async (symbol, tf, { silent = false } = {}) => {
+    async (mkt, symbol, tf, { silent = false } = {}) => {
       if (!authenticated) return;
-      const historyKey = `${symbol}::${tf}`;
+      const quoteKey = `${mkt}::${symbol}`;
+      const historyKey = `${mkt}::${symbol}::${tf}`;
 
-      const cachedQuote = quoteCacheRef.current.get(symbol);
+      const cachedQuote = quoteCacheRef.current.get(quoteKey);
       const cachedHistory = historyCacheRef.current.get(historyKey);
       setActiveQuote(cachedQuote || null);
       setActiveCandles(cachedHistory || []);
@@ -279,10 +396,10 @@ export default function App() {
       if (!silent) setIsRefreshing(true);
       try {
         const [qRes, hRes] = await Promise.all([
-          fetch(`/api/market/quote/${encodeURIComponent(symbol)}`, {
+          fetch(`/api/market/quote/${encodeURIComponent(symbol)}?market=${mkt}`, {
             credentials: 'same-origin',
           }),
-          fetch(`/api/market/history/${encodeURIComponent(symbol)}?timeframe=${tf}`, {
+          fetch(`/api/market/history/${encodeURIComponent(symbol)}?timeframe=${tf}&market=${mkt}`, {
             credentials: 'same-origin',
           }),
         ]);
@@ -294,8 +411,8 @@ export default function App() {
 
         if (qRes.ok) {
           const qData = await qRes.json();
-          quoteCacheRef.current.set(symbol, qData);
-          if (symbol === activeSymbolRef.current) {
+          quoteCacheRef.current.set(quoteKey, qData);
+          if (mkt === marketRef.current && symbol === activeSymbolRef.current) {
             setActiveQuote(qData);
           }
         } else if (!cachedQuote) {
@@ -311,13 +428,17 @@ export default function App() {
           const hData = await hRes.json();
           const candles = hData.candles || [];
           historyCacheRef.current.set(historyKey, candles);
-          if (symbol === activeSymbolRef.current && tf === timeframeRef.current) {
+          if (
+            mkt === marketRef.current &&
+            symbol === activeSymbolRef.current &&
+            tf === timeframeRef.current
+          ) {
             setActiveCandles(candles);
           }
         }
         markSynced();
       } catch {
-        // Non-blocking: preserve cached view
+        // preserve cached view
       } finally {
         if (!silent) setIsRefreshing(false);
       }
@@ -326,21 +447,21 @@ export default function App() {
   );
 
   const fetchLiveQuoteOnly = useCallback(
-    async (symbol, { force = false } = {}) => {
+    async (mkt, symbol, { force = false } = {}) => {
       if (!authenticated) return;
       try {
-        const suffix = force ? '?force=true' : '';
-        const qRes = await fetch(`/api/market/quote/${encodeURIComponent(symbol)}${suffix}`, {
-          credentials: 'same-origin',
-        });
+        const qRes = await fetch(
+          `/api/market/quote/${encodeURIComponent(symbol)}?market=${mkt}&force=${force}`,
+          { credentials: 'same-origin' }
+        );
         if (qRes.status === 401) {
           setAuthenticated(false);
           return;
         }
         if (qRes.ok) {
           const qData = await qRes.json();
-          quoteCacheRef.current.set(symbol, qData);
-          if (symbol === activeSymbolRef.current) {
+          quoteCacheRef.current.set(`${mkt}::${symbol}`, qData);
+          if (mkt === marketRef.current && symbol === activeSymbolRef.current) {
             setActiveQuote(qData);
           }
           markSynced();
@@ -354,27 +475,28 @@ export default function App() {
 
   useEffect(() => {
     if (!authenticated) return;
-    fetchSymbolData(activeSymbol, timeframe);
-  }, [authenticated, activeSymbol, timeframe, fetchSymbolData]);
+    fetchSymbolData(market, activeSymbol, timeframe);
+  }, [authenticated, market, activeSymbol, timeframe, fetchSymbolData]);
 
   useEffect(() => {
     if (!authenticated) return;
     fetchPresetsAndPortfolio();
-  }, [authenticated, fetchPresetsAndPortfolio]);
+    if (activePage === 'arena') fetchArena();
+  }, [authenticated, market, activePage, fetchPresetsAndPortfolio, fetchArena]);
 
-  // High-frequency live quote ticks (2.5s) when NSE is open
+  // High-frequency live quote ticks (2.5s) when active market is open
   useEffect(() => {
     if (!authenticated) return;
     const ms = marketClock.market_open ? LIVE_QUOTE_POLL_MS : CLOSED_POLL_MS;
     const id = setInterval(() => {
       if (activePage === 'terminal') {
-        fetchLiveQuoteOnly(activeSymbolRef.current);
+        fetchLiveQuoteOnly(marketRef.current, activeSymbolRef.current);
       }
     }, ms);
     return () => clearInterval(id);
   }, [authenticated, marketClock.market_open, activePage, fetchLiveQuoteOnly]);
 
-  // Background portfolio, presets & arena sync (5s open / 15s closed)
+  // Background portfolio, presets & arena sync
   useEffect(() => {
     if (!authenticated) return;
     const ms = marketClock.market_open ? LIVE_PORTFOLIO_POLL_MS : CLOSED_POLL_MS;
@@ -392,17 +514,26 @@ export default function App() {
     setIsRefreshing(true);
     try {
       await Promise.all([
-        fetchLiveQuoteOnly(activeSymbolRef.current, { force: true }),
+        fetchLiveQuoteOnly(marketRef.current, activeSymbolRef.current, { force: true }),
         fetchPresetsAndPortfolio(),
         activePage === 'arena' ? fetchArena() : Promise.resolve(),
       ]);
       if (activePage === 'terminal') {
-        fetchSymbolData(activeSymbolRef.current, timeframeRef.current, { silent: true });
+        fetchSymbolData(marketRef.current, activeSymbolRef.current, timeframeRef.current, {
+          silent: true,
+        });
       }
     } finally {
       setIsRefreshing(false);
     }
-  }, [authenticated, activePage, fetchArena, fetchLiveQuoteOnly, fetchPresetsAndPortfolio, fetchSymbolData]);
+  }, [
+    authenticated,
+    activePage,
+    fetchArena,
+    fetchLiveQuoteOnly,
+    fetchPresetsAndPortfolio,
+    fetchSymbolData,
+  ]);
 
   const handleSelectSymbol = useCallback((nextSymbol) => {
     const normalized = nextSymbol.trim().toUpperCase();
@@ -417,6 +548,7 @@ export default function App() {
 
   const handleExecuteTrade = useCallback(
     async ({ ticker, side, quantity }) => {
+      const mkt = marketRef.current;
       const prevPortfolio = portfolio;
       const execPrice = Number(activeQuote?.price ?? 0);
 
@@ -488,7 +620,7 @@ export default function App() {
       }
 
       try {
-        const res = await fetch('/api/trade', {
+        const res = await fetch(`/api/trade?market=${mkt}`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -507,14 +639,19 @@ export default function App() {
         }
         setPortfolio(data.portfolio);
         if (data.quote) {
-          quoteCacheRef.current.set(ticker, data.quote);
-          if (ticker === activeSymbolRef.current) setActiveQuote(data.quote);
+          quoteCacheRef.current.set(`${mkt}::${ticker}`, data.quote);
+          if (mkt === marketRef.current && ticker === activeSymbolRef.current) {
+            setActiveQuote(data.quote);
+          }
         }
         const ord = data.order;
         pushToast(
           'success',
           `${ord.side} ${ord.quantity} ${shortTicker(ord.ticker)}`,
-          `Filled @ ${formatINR(ord.price)} · Total ${formatINR(ord.total)}`
+          `Filled @ ${formatCurrency(ord.price, { market: mkt })} · Total ${formatCurrency(
+            ord.total,
+            { market: mkt }
+          )}`
         );
         return true;
       } catch {
@@ -528,8 +665,9 @@ export default function App() {
 
   const handleRunArenaCycle = useCallback(
     async (competitor = 'all') => {
+      const mkt = marketRef.current;
       try {
-        const res = await fetch('/api/arena/run', {
+        const res = await fetch(`/api/arena/run?market=${mkt}`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -544,12 +682,12 @@ export default function App() {
           pushToast('error', 'Arena Run Failed', data.detail || 'Could not complete research cycle.');
           return false;
         }
-        setArena(data);
+        if (mkt === marketRef.current) setArena(data);
         pushToast(
           'success',
-          'Research Cycle Complete',
+          `${mkt} Research Complete`,
           competitor === 'all'
-            ? 'AI Agent & Python Quant evaluated NSE watchlist.'
+            ? `AI Agent & Python Quant evaluated ${mkt} watchlist.`
             : `${competitor.toUpperCase()} cycle completed.`
         );
         return true;
@@ -563,16 +701,21 @@ export default function App() {
 
   const handleToggleAutopilot = useCallback(
     async (enabled) => {
+      const mkt = marketRef.current;
       try {
-        const res = await fetch('/api/arena/autopilot', {
+        const res = await fetch(`/api/arena/autopilot?market=${mkt}`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled }),
         });
-        if (res.ok) {
+        if (res.ok && mkt === marketRef.current) {
           setArena(await res.json());
-          pushToast('success', 'Autopilot Updated', enabled ? 'Enabled during NSE hours.' : 'Paused.');
+          pushToast(
+            'success',
+            `${mkt} Autopilot Updated`,
+            enabled ? `Enabled during ${mkt} market hours.` : 'Paused.'
+          );
         }
       } catch {
         pushToast('error', 'Network Error', 'Failed to update autopilot.');
@@ -583,19 +726,20 @@ export default function App() {
 
   const handleSaveGeminiKey = useCallback(
     async (geminiApiKey) => {
+      const mkt = marketRef.current;
       try {
-        const res = await fetch('/api/arena/config', {
+        const res = await fetch(`/api/arena/config?market=${mkt}`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ gemini_api_key: geminiApiKey }),
         });
-        if (res.ok) {
+        if (res.ok && mkt === marketRef.current) {
           setArena(await res.json());
           pushToast(
             'success',
             'Gemini Config Saved',
-            geminiApiKey ? 'Gemini 3 Flash enabled.' : 'Cleared custom key.'
+            geminiApiKey ? 'Gemini 3 Flash enabled for IN & US.' : 'Cleared custom key.'
           );
         }
       } catch {
@@ -607,9 +751,10 @@ export default function App() {
 
   const handleResetAccount = useCallback(
     async (startingBalance, scope = 'all') => {
+      const mkt = marketRef.current;
       try {
         if (scope === 'human') {
-          const res = await fetch('/api/portfolio/reset', {
+          const res = await fetch(`/api/portfolio/reset?market=${mkt}`, {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
@@ -624,13 +769,17 @@ export default function App() {
             pushToast('error', 'Reset Failed', data.detail || 'Unable to reset portfolio.');
             return;
           }
-          setPortfolio(data.portfolio);
+          if (mkt === marketRef.current) setPortfolio(data.portfolio);
           fetchArena();
-          pushToast('success', 'My Account Reset', `Balance set to ${formatINR(startingBalance)}`);
+          pushToast(
+            'success',
+            `My ${mkt} Account Reset`,
+            `Balance set to ${formatCurrency(startingBalance, { market: mkt })}`
+          );
           return;
         }
 
-        const res = await fetch('/api/arena/reset', {
+        const res = await fetch(`/api/arena/reset?market=${mkt}`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -648,14 +797,16 @@ export default function App() {
           pushToast('error', 'Reset Failed', arenaData.detail || 'Unable to reset simulation.');
           return;
         }
-        setArena(arenaData);
-        if (scope === 'all' && arenaData?.competitors?.human) {
-          setPortfolio(arenaData.competitors.human);
+        if (mkt === marketRef.current) {
+          setArena(arenaData);
+          if (scope === 'all' && arenaData?.competitors?.human) {
+            setPortfolio(arenaData.competitors.human);
+          }
         }
         pushToast(
           'success',
-          scope === 'bots' ? 'AI + Python Bots Reset' : 'All 3 Accounts Reset',
-          `Virtual balance set to ${formatINR(startingBalance)}`
+          scope === 'bots' ? `${mkt} Bots Reset` : `All 3 ${mkt} Accounts Reset`,
+          `Virtual balance set to ${formatCurrency(startingBalance, { market: mkt })}`
         );
       } catch {
         pushToast('error', 'Network Error', 'Could not reset simulation.');
@@ -676,6 +827,8 @@ export default function App() {
     <div className="velox-bg min-h-screen w-full text-slate-900">
       <div className="safe-area-shell mx-auto flex max-w-[1600px] flex-col gap-3.5 sm:gap-4">
         <TopNavbar
+          market={market}
+          onChangeMarket={handleChangeMarket}
           activePage={activePage}
           onChangePage={setActivePage}
           presets={presets}
@@ -695,6 +848,7 @@ export default function App() {
 
         {activePage === 'arena' ? (
           <ArenaView
+            market={market}
             arena={arena}
             onRefreshArena={fetchArena}
             onRunCycle={handleRunArenaCycle}
@@ -708,6 +862,7 @@ export default function App() {
           />
         ) : activePage === 'portfolio' ? (
           <PortfolioView
+            market={market}
             portfolio={portfolio}
             onSelectStockInTerminal={handleSelectSymbol}
             onOpenReset={() => {
@@ -717,10 +872,10 @@ export default function App() {
           />
         ) : (
           <>
-            {/* Main Workspace: Chart (Left/Center) + Trade Execution (Right) */}
             <main className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-12">
               <div className="lg:col-span-8 xl:col-span-9">
                 <TradingChart
+                  market={market}
                   symbol={activeSymbol}
                   quote={activeQuote}
                   candles={activeCandles}
@@ -734,6 +889,7 @@ export default function App() {
 
               <div className="lg:col-span-4 xl:col-span-3">
                 <TradePanel
+                  market={market}
                   symbol={activeSymbol}
                   quote={activeQuote}
                   cashBalance={portfolio.cash_balance}
@@ -744,8 +900,8 @@ export default function App() {
               </div>
             </main>
 
-            {/* Bottom Holdings & Order History Tabs */}
             <HoldingsTabs
+              market={market}
               positions={portfolio.positions}
               orders={portfolio.orders}
               activeSymbol={activeSymbol}
@@ -758,12 +914,13 @@ export default function App() {
 
       <ResetModal
         open={resetOpen}
+        market={market}
         initialScope={resetScope}
         onClose={() => setResetOpen(false)}
         onConfirm={handleResetAccount}
       />
 
-      {/* Toast Stack */}
+      {/* Arc-Moving Toast Stack */}
       <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
         {toasts.map((toast) => (
           <div

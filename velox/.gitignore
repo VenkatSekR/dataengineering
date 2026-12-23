@@ -9,11 +9,16 @@ __pycache__/
 
 # Local runtime state, secrets & logs
 backend/portfolio.json
+backend/portfolio_us.json
 backend/auth_config.json
 agent/portfolio_ai.json
 agent/portfolio_python.json
+agent/portfolio_us_ai.json
+agent/portfolio_us_python.json
 agent/agent_config.json
+agent/agent_us_config.json
 agent/agent_logs.json
+agent/agent_us_logs.json
 .runtime/
 *.log
 .DS_Store

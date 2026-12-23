@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 
 /**
- * 1. MagneticButton: Subtly pulls toward the pointer on hover and springs back on leave.
+ * 1. MagneticButton: Subtly pulls toward the pointer on hover with anticipation press.
  */
 export function MagneticButton({
   children,
   className = '',
-  strength = 0.24,
+  strength = 0.22,
   disabled = false,
   ...props
 }) {
@@ -44,10 +44,10 @@ export function MagneticButton({
       style={{
         transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
         transition: hovering
-          ? 'transform 120ms cubic-bezier(0.22, 1, 0.36, 1)'
-          : 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
+          ? 'transform 110ms cubic-bezier(0.42, 0, 0.58, 1)'
+          : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
       }}
-      className={className}
+      className={`active:scale-[0.96] ${className}`}
       {...props}
     >
       {children}
@@ -56,9 +56,9 @@ export function MagneticButton({
 }
 
 /**
- * 2. VelocityTiltCard: Subtle 3D tilt driven by pointer velocity & position.
+ * 2. VelocityTiltCard + Spotlight Border: Subtle 3D velocity tilt with cursor spotlight border.
  */
-export function VelocityTiltCard({ children, className = '', maxTilt = 3.5 }) {
+export function VelocityTiltCard({ children, className = '', maxTilt = 3.2 }) {
   const cardRef = useRef(null);
   const lastPosRef = useRef({ x: 0, y: 0, t: 0 });
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, active: false });
@@ -74,11 +74,16 @@ export function VelocityTiltCard({ children, className = '', maxTilt = 3.5 }) {
     const vy = (e.clientY - lastPosRef.current.y) / dt;
     lastPosRef.current = { x: e.clientX, y: e.clientY, t: now };
 
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    const relX = e.clientX - rect.left;
+    const relY = e.clientY - rect.top;
+    el.style.setProperty('--spot-x', `${relX}px`);
+    el.style.setProperty('--spot-y', `${relY}px`);
 
-    const ry = Math.max(-maxTilt, Math.min(maxTilt, nx * maxTilt * 1.4 + vx * 1.1));
-    const rx = Math.max(-maxTilt, Math.min(maxTilt, -ny * maxTilt * 1.4 - vy * 1.1));
+    const nx = relX / rect.width - 0.5;
+    const ny = relY / rect.height - 0.5;
+
+    const ry = Math.max(-maxTilt, Math.min(maxTilt, nx * maxTilt * 1.4 + vx * 1.0));
+    const rx = Math.max(-maxTilt, Math.min(maxTilt, -ny * maxTilt * 1.4 - vy * 1.0));
 
     setTilt({ rx, ry, active: true });
   };
@@ -94,26 +99,52 @@ export function VelocityTiltCard({ children, className = '', maxTilt = 3.5 }) {
       style={{
         transform: `perspective(900px) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg)`,
         transition: tilt.active
-          ? 'transform 130ms ease-out'
-          : 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+          ? 'transform 120ms ease-out'
+          : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
         willChange: 'transform',
       }}
-      className={className}
+      className={`spotlight-wrap rounded-2xl ${className}`}
     >
       {children}
+      <div aria-hidden="true" className="spotlight-border" />
     </div>
   );
 }
 
 /**
- * 3. SquashSegmentedControl: Segmented toggle whose indicator squashes/stretches during glide.
+ * 3. SpotlightCard: Lightweight cursor-tracking border glow without tilt (for large charts/tables).
+ */
+export function SpotlightCard({ children, className = '' }) {
+  const ref = useRef(null);
+
+  const handleMove = (e) => {
+    if (e.pointerType === 'touch' || !ref.current) return;
+    const rect = ref.current.getBoundingClientRect();
+    ref.current.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
+    ref.current.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
+  };
+
+  return (
+    <div
+      ref={ref}
+      onPointerMove={handleMove}
+      className={`spotlight-wrap rounded-2xl ${className}`}
+    >
+      {children}
+      <div aria-hidden="true" className="spotlight-border" />
+    </div>
+  );
+}
+
+/**
+ * 4. SquashSegmentedControl: Squash & stretch glide with anticipation and follow-through (no bounce).
  */
 export function SquashSegmentedControl({
   options,
   value,
   onChange,
   className = '',
-  activeTone = 'light', // 'light' | 'buy' | 'sell'
+  activeTone = 'light', // 'light' | 'buy' | 'sell' | 'us'
   size = 'md',
 }) {
   const containerRef = useRef(null);
@@ -141,7 +172,7 @@ export function SquashSegmentedControl({
       clearTimeout(squashTimerRef.current);
       squashTimerRef.current = setTimeout(() => {
         setIndicator((prev) => ({ ...prev, squashing: false }));
-      }, 170);
+      }, 150);
     }
   };
 
@@ -163,7 +194,9 @@ export function SquashSegmentedControl({
       ? 'bg-emerald-500/15 border border-emerald-500/35 shadow-[0_4px_14px_rgba(16,185,129,0.16)]'
       : activeTone === 'sell'
         ? 'bg-rose-500/15 border border-rose-500/35 shadow-[0_4px_14px_rgba(244,63,94,0.16)]'
-        : 'bg-white border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.08)]';
+        : activeTone === 'us'
+          ? 'bg-sky-500/15 border border-sky-500/35 shadow-[0_4px_14px_rgba(14,165,233,0.15)]'
+          : 'bg-white border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.08)]';
 
   return (
     <div
@@ -175,10 +208,10 @@ export function SquashSegmentedControl({
         style={{
           width: `${indicator.width}px`,
           transform: `translate3d(${indicator.left}px, 0, 0) scaleX(${
-            indicator.squashing ? 1.12 : 1
-          }) scaleY(${indicator.squashing ? 0.88 : 1})`,
+            indicator.squashing ? 1.15 : 1
+          }) scaleY(${indicator.squashing ? 0.85 : 1})`,
           transition:
-            'transform 300ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease',
+            'transform 250ms cubic-bezier(0.42, 0, 0.58, 1), width 240ms cubic-bezier(0.42, 0, 0.58, 1), background-color 200ms ease',
         }}
         className={`pointer-events-none absolute top-1 bottom-1 left-0 rounded-lg ${pillColor}`}
       />
@@ -193,7 +226,7 @@ export function SquashSegmentedControl({
             }}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 flex items-center justify-center gap-1.5 rounded-lg font-medium select-none transition-transform duration-150 active:scale-95 ${
+            className={`relative z-10 flex items-center justify-center gap-1.5 rounded-lg font-medium select-none transition-transform duration-100 active:scale-[0.95] ${
               size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-xs'
             } ${opt.fullWidth ? 'flex-1' : ''} ${
               active
@@ -201,7 +234,9 @@ export function SquashSegmentedControl({
                   ? 'text-emerald-700 font-semibold'
                   : activeTone === 'sell'
                     ? 'text-rose-700 font-semibold'
-                    : 'text-slate-900 font-semibold'
+                    : activeTone === 'us'
+                      ? 'text-sky-800 font-semibold'
+                      : 'text-slate-900 font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -209,8 +244,11 @@ export function SquashSegmentedControl({
             <span>{opt.label}</span>
             {opt.badge !== undefined && (
               <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono ${
-                  active ? 'bg-slate-900/10 text-slate-800' : 'bg-slate-900/[0.06] text-slate-500'
+                key={`${opt.value}-${opt.badge}`}
+                className={`animate-badge-pop rounded-full px-1.5 py-0.5 text-[10px] font-mono transition-transform duration-200 ${
+                  active
+                    ? 'bg-slate-900/10 text-slate-800 delay-[40ms]'
+                    : 'bg-slate-900/[0.06] text-slate-500'
                 }`}
               >
                 {opt.badge}
@@ -224,7 +262,7 @@ export function SquashSegmentedControl({
 }
 
 /**
- * 4. TapPillGlide: Measured gliding highlight pill behind tapped stock preset pills.
+ * 5. TapPillGlide: Squash & stretch gliding pill behind tapped stock preset pills.
  */
 export function TapPillGlide({ items, activeKey, onSelect, renderContent }) {
   const trackRef = useRef(null);
@@ -254,7 +292,7 @@ export function TapPillGlide({ items, activeKey, onSelect, renderContent }) {
       clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
         setGlide((g) => ({ ...g, squashing: false }));
-      }, 180);
+      }, 160);
     }
   };
 
@@ -282,10 +320,10 @@ export function TapPillGlide({ items, activeKey, onSelect, renderContent }) {
           style={{
             width: `${glide.width}px`,
             transform: `translate3d(${glide.left}px, 0, 0) scaleX(${
-              glide.squashing ? 1.09 : 1
-            }) scaleY(${glide.squashing ? 0.91 : 1})`,
+              glide.squashing ? 1.12 : 1
+            }) scaleY(${glide.squashing ? 0.88 : 1})`,
             transition:
-              'transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+              'transform 260ms cubic-bezier(0.42, 0, 0.58, 1), width 240ms cubic-bezier(0.42, 0, 0.58, 1)',
           }}
           className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-white border border-slate-900/[0.09] shadow-[0_2px_10px_rgba(15,23,42,0.08)]"
         />
@@ -301,7 +339,7 @@ export function TapPillGlide({ items, activeKey, onSelect, renderContent }) {
             }}
             type="button"
             onClick={() => onSelect(item.symbol)}
-            className={`relative z-10 flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-200 active:scale-95 ${
+            className={`relative z-10 flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-200 active:scale-[0.95] ${
               active ? 'text-slate-900 font-semibold' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -314,12 +352,12 @@ export function TapPillGlide({ items, activeKey, onSelect, renderContent }) {
 }
 
 /**
- * 5. HoldToConfirmButton: Press-and-hold confirmation with smooth fill progress.
+ * 6. HoldToConfirmButton: Press-and-hold confirmation with smooth progress + short-tap hint.
  */
 export function HoldToConfirmButton({
   onConfirm,
   disabled = false,
-  durationMs = 1000,
+  durationMs = 900,
   idleLabel = 'Hold to Confirm',
   holdingLabel = 'Keep Holding…',
   doneLabel = 'Confirmed',
@@ -384,7 +422,7 @@ export function HoldToConfirmButton({
       onPointerUp={cancelHold}
       onPointerLeave={cancelHold}
       onPointerCancel={cancelHold}
-      className={`relative overflow-hidden select-none rounded-xl px-4 py-2.5 text-xs font-semibold transition-transform duration-150 active:scale-[0.98] disabled:opacity-40 ${className}`}
+      className={`relative overflow-hidden select-none rounded-xl px-4 py-2.5 text-xs font-semibold transition-transform duration-100 active:scale-[0.97] disabled:opacity-40 ${className}`}
     >
       <span
         aria-hidden="true"
@@ -410,7 +448,7 @@ export function HoldToConfirmButton({
 }
 
 /**
- * 6. ProgressMorphButton: Morphs from CTA button -> progress bar -> filled checkmark state.
+ * 7. ProgressMorphButton: Anticipation press + progress sweep + checkmark confirmation.
  */
 export function ProgressMorphButton({
   status = 'idle', // 'idle' | 'loading' | 'success'
@@ -440,7 +478,7 @@ export function ProgressMorphButton({
       form={form}
       onClick={onClick}
       disabled={disabled || isLoading}
-      className={`relative overflow-hidden min-h-[46px] w-full rounded-xl py-3 text-sm font-semibold tracking-tight transition-all duration-300 ${
+      className={`relative overflow-hidden min-h-[46px] w-full rounded-xl py-3 text-sm font-semibold tracking-tight transition-all duration-250 ${
         isLoading ? 'scale-[0.985]' : ''
       } ${toneClasses}`}
     >
@@ -463,5 +501,124 @@ export function ProgressMorphButton({
         )}
       </span>
     </MagneticButton>
+  );
+}
+
+/**
+ * 8. FloatingInput: Floating label text/number input (16px on mobile to avoid Safari auto-zoom).
+ */
+export function FloatingInput({
+  id,
+  label,
+  value,
+  onChange,
+  type = 'text',
+  inputMode,
+  min,
+  step,
+  rightAddon,
+  className = '',
+}) {
+  const [focused, setFocused] = useState(false);
+  const hasValue = value !== undefined && value !== null && String(value).length > 0;
+  const raised = focused || hasValue;
+
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type={type}
+        inputMode={inputMode}
+        min={min}
+        step={step}
+        value={value}
+        onChange={onChange}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        placeholder=" "
+        className={`glass-input peer w-full rounded-xl px-3.5 pt-5 pb-2 text-base font-semibold text-slate-900 font-mono tabular-nums ${
+          rightAddon ? 'pr-16' : ''
+        } ${className}`}
+      />
+      <label
+        htmlFor={id}
+        className={`pointer-events-none absolute left-3.5 transition-all duration-200 cubic-bezier(0.22,1,0.36,1) ${
+          raised
+            ? 'top-1.5 text-[10px] font-medium text-slate-500'
+            : 'top-3.5 text-xs font-medium text-slate-400'
+        }`}
+      >
+        {label}
+      </label>
+      {rightAddon && (
+        <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono text-slate-400">
+          {rightAddon}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 9. ScrollReveal: Staggered IntersectionObserver reveal as cards enter the viewport.
+ */
+export function ScrollReveal({ children, index = 0, className = '' }) {
+  const ref = useRef(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.06 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      style={{
+        transitionDelay: visible ? `${Math.min(index, 6) * 45}ms` : '0ms',
+        transition:
+          'opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+        opacity: visible ? 1 : 0,
+        transform: visible ? 'translate3d(0, 0, 0)' : 'translate3d(0, 10px, 0)',
+      }}
+      className={className}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * 10. AccordionGlide: Smooth CSS grid-row accordion expansion.
+ */
+export function AccordionGlide({ label, children, defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 transition-colors"
+      >
+        <ChevronDown
+          className={`h-3 w-3 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+        />
+        <span>{label}</span>
+      </button>
+      <div className="accordion-body" data-open={open}>
+        <div className="accordion-inner">{children}</div>
+      </div>
+    </div>
   );
 }
