@@ -275,8 +275,13 @@ export default function TopNavbar({
   const pnlPct = Number(portfolio?.unrealized_pnl_pct ?? 0);
   const pnlPositive = pnl >= 0;
   const isUS = market === 'US';
-  const istShort = marketClock?.ist_time
-    ? marketClock.ist_time.replace(/:\d{2}\s*IST$/, ' IST')
+  const istShort =
+    marketClock?.ist_short ||
+    (marketClock?.ist_time
+      ? marketClock.ist_time.replace(/:\d{2}(\s*(?:AM|PM)?\s*IST)$/i, '$1')
+      : '');
+  const etShort = marketClock?.local_time
+    ? marketClock.local_time.replace(/:\d{2}(\s*[A-Z]{2,4})$/, '$1')
     : '';
 
   return (
@@ -285,189 +290,163 @@ export default function TopNavbar({
         scrolled ? 'glass-panel-scrolled py-2' : 'py-3'
       }`}
     >
-      <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
-        {/* Brand + IN/US Toggle + Page Switcher + Search + Preset Glide */}
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 pr-1">
-              <div
-                className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/20 via-emerald-400/15 to-sky-400/20 border border-emerald-500/25 shadow-sm transition-all duration-200 ${
-                  scrolled ? 'h-8 w-8' : 'h-9 w-9'
-                }`}
-              >
-                <Zap className="h-4 w-4 text-emerald-600" />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-base font-semibold tracking-tight text-slate-900">
-                    Velox
-                  </span>
-                  <span
-                    key={market}
-                    className={`animate-badge-pop rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider border ${
-                      market === 'US'
-                        ? 'bg-sky-500/12 text-sky-700 border-sky-500/25'
-                        : 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25'
-                    }`}
-                  >
-                    {market === 'US' ? 'US 23/5' : 'NSE'}
-                  </span>
+      <div className="flex flex-col gap-2.5">
+        {/* Row 1: Brand + Controls + Search (left) | Cash, Invested, P&L (right) */}
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5 min-w-0">
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 pr-1">
+                <div
+                  className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/20 via-emerald-400/15 to-sky-400/20 border border-emerald-500/25 shadow-sm transition-all duration-200 ${
+                    scrolled ? 'h-8 w-8' : 'h-9 w-9'
+                  }`}
+                >
+                  <Zap className="h-4 w-4 text-emerald-600" />
                 </div>
-                {!scrolled && (
-                  <p className="text-[11px] text-slate-500 leading-none mt-0.5">
-                    Paper Terminal
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Mobile quick actions */}
-            <div className="flex items-center gap-1.5 sm:hidden">
-              <button
-                type="button"
-                onClick={onRefresh}
-                aria-label="Refresh Live Prices"
-                className="glass-pill flex h-10 w-10 items-center justify-center rounded-xl text-slate-700"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : ''}`}
-                />
-              </button>
-              <button
-                type="button"
-                onClick={onOpenReset}
-                aria-label="Reset Account"
-                className="glass-pill flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-slate-700"
-              >
-                <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
-                <span>Reset</span>
-              </button>
-              <button
-                type="button"
-                onClick={onLock}
-                aria-label="Lock Terminal"
-                className="glass-pill flex h-10 w-10 items-center justify-center rounded-xl text-slate-700"
-              >
-                <Lock className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* IN / US Squash & Stretch Toggle + Page Switcher */}
-          <div className="flex flex-wrap items-center gap-2">
-            <SquashSegmentedControl
-              size="sm"
-              options={MARKET_OPTIONS}
-              value={market}
-              onChange={onChangeMarket}
-              activeTone={market === 'US' ? 'us' : 'light'}
-            />
-
-            <SquashSegmentedControl
-              size="sm"
-              options={PAGE_OPTIONS}
-              value={activePage}
-              onChange={onChangePage}
-              className="flex-1 sm:flex-none justify-center"
-            />
-          </div>
-
-          {/* Search Expand + 250ms Origin-Aware Dropdown */}
-          <div ref={searchWrapperRef} className="relative w-full sm:w-auto">
-            <form onSubmit={handleSubmit}>
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 sm:h-3.5 sm:w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                type="search"
-                enterKeyHint="search"
-                autoCorrect="off"
-                autoCapitalize="characters"
-                value={query}
-                onFocus={() => {
-                  setDropdownExiting(false);
-                  setDropdownOpen(true);
-                }}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setDropdownExiting(false);
-                  setDropdownOpen(true);
-                }}
-                placeholder={market === 'US' ? 'Search US (e.g. NVDA)' : 'Search NSE (e.g. SBIN)'}
-                className={`glass-input rounded-xl py-2.5 sm:py-2 pl-9 pr-12 text-base sm:text-xs text-slate-900 placeholder-slate-400 w-full ${
-                  dropdownOpen || query ? 'sm:w-64' : 'sm:w-44 sm:focus:w-64'
-                }`}
-              />
-              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-slate-900/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-500">
-                {market === 'US' ? 'US' : '.NS'}
-              </span>
-            </form>
-
-            {dropdownOpen && (
-              <div
-                className={`glass-panel origin-top-left absolute left-0 right-0 sm:w-72 top-[calc(100%+8px)] z-50 max-h-72 overflow-y-auto rounded-2xl p-1.5 ${
-                  dropdownExiting ? 'animate-menu-exit' : 'animate-menu-pop'
-                }`}
-              >
-                {searchResults.map((item, idx) => {
-                  const isCurrent = item.symbol === activeSymbol;
-                  return (
-                    <button
-                      key={item.symbol}
-                      type="button"
-                      style={{ '--row-i': idx }}
-                      onClick={() => handleSelect(item.symbol)}
-                      className={`stagger-row flex min-h-[42px] w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs spring-transition ${
-                        isCurrent
-                          ? 'bg-slate-900/[0.07] text-slate-900'
-                          : 'text-slate-700 hover:bg-slate-900/[0.05] hover:text-slate-900'
-                      }`}
-                    >
-                      <div>
-                        <div className="underline-sweep font-semibold tracking-tight">{item.short}</div>
-                        <div className="text-[11px] text-slate-500 truncate max-w-[175px]">
-                          {item.name}
-                        </div>
-                      </div>
-                      <span className="font-mono text-[10px] text-slate-400">{item.symbol}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Tap Pill Glide Preset Strip */}
-          <TapPillGlide
-            items={presets}
-            activeKey={activeSymbol}
-            onSelect={onSelectSymbol}
-            renderContent={(preset) => {
-              const pct = preset.change_percent;
-              const hasPct = pct !== null && pct !== undefined;
-              return (
-                <>
-                  <span>{preset.short}</span>
-                  {hasPct && (
-                    <span
-                      className={`font-mono text-[10px] tabular-nums ${
-                        pct >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
-                    >
-                      {pct >= 0 ? '+' : ''}
-                      {Number(pct).toFixed(1)}%
+                <div>
+                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="text-base font-semibold tracking-tight text-slate-900">
+                      Velox
                     </span>
+                    <span
+                      key={market}
+                      className={`animate-badge-pop rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider border whitespace-nowrap ${
+                        market === 'US'
+                          ? 'bg-sky-500/12 text-sky-700 border-sky-500/25'
+                          : 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25'
+                      }`}
+                    >
+                      {market === 'US' ? 'US 23/5' : 'NSE'}
+                    </span>
+                  </div>
+                  {!scrolled && (
+                    <p className="text-[11px] text-slate-500 leading-none mt-0.5 whitespace-nowrap">
+                      Paper Terminal
+                    </p>
                   )}
-                </>
-              );
-            }}
-          />
-        </div>
+                </div>
+              </div>
 
-        {/* Velocity-Tilted Account Metrics + Clock + Refresh + Origin-Aware Menu */}
-        <div className="flex flex-wrap items-center justify-between gap-2 xl:justify-end">
+              {/* Mobile quick actions */}
+              <div className="flex items-center gap-1.5 sm:hidden">
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  aria-label="Refresh Live Prices"
+                  className="glass-pill flex h-10 w-10 items-center justify-center rounded-xl text-slate-700"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : ''}`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenReset}
+                  aria-label="Reset Account"
+                  className="glass-pill flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-slate-700"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+                  <span>Reset</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLock}
+                  aria-label="Lock Terminal"
+                  className="glass-pill flex h-10 w-10 items-center justify-center rounded-xl text-slate-700"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* IN / US Squash & Stretch Toggle + Page Switcher */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <SquashSegmentedControl
+                size="sm"
+                options={MARKET_OPTIONS}
+                value={market}
+                onChange={onChangeMarket}
+                activeTone={market === 'US' ? 'us' : 'light'}
+              />
+
+              <SquashSegmentedControl
+                size="sm"
+                options={PAGE_OPTIONS}
+                value={activePage}
+                onChange={onChangePage}
+                className="flex-1 sm:flex-none justify-center"
+              />
+            </div>
+
+            {/* Search Expand + 250ms Origin-Aware Dropdown */}
+            <div ref={searchWrapperRef} className="relative w-full sm:w-auto shrink-0">
+              <form onSubmit={handleSubmit}>
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 sm:h-3.5 sm:w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  enterKeyHint="search"
+                  autoCorrect="off"
+                  autoCapitalize="characters"
+                  value={query}
+                  onFocus={() => {
+                    setDropdownExiting(false);
+                    setDropdownOpen(true);
+                  }}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setDropdownExiting(false);
+                    setDropdownOpen(true);
+                  }}
+                  placeholder={market === 'US' ? 'Search US (e.g. NVDA)' : 'Search NSE (e.g. SBIN)'}
+                  className={`glass-input rounded-xl py-2.5 sm:py-2 pl-9 pr-12 text-base sm:text-xs text-slate-900 placeholder-slate-400 w-full ${
+                    dropdownOpen || query ? 'sm:w-64' : 'sm:w-44 sm:focus:w-64'
+                  }`}
+                />
+                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-slate-900/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-500">
+                  {market === 'US' ? 'US' : '.NS'}
+                </span>
+              </form>
+
+              {dropdownOpen && (
+                <div
+                  className={`glass-panel origin-top-left absolute left-0 right-0 sm:w-72 top-[calc(100%+8px)] z-50 max-h-72 overflow-y-auto rounded-2xl p-1.5 ${
+                    dropdownExiting ? 'animate-menu-exit' : 'animate-menu-pop'
+                  }`}
+                >
+                  {searchResults.map((item, idx) => {
+                    const isCurrent = item.symbol === activeSymbol;
+                    return (
+                      <button
+                        key={item.symbol}
+                        type="button"
+                        style={{ '--row-i': idx }}
+                        onClick={() => handleSelect(item.symbol)}
+                        className={`stagger-row flex min-h-[42px] w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs spring-transition ${
+                          isCurrent
+                            ? 'bg-slate-900/[0.07] text-slate-900'
+                            : 'text-slate-700 hover:bg-slate-900/[0.05] hover:text-slate-900'
+                        }`}
+                      >
+                        <div>
+                          <div className="underline-sweep font-semibold tracking-tight">{item.short}</div>
+                          <div className="text-[11px] text-slate-500 truncate max-w-[175px]">
+                            {item.name}
+                          </div>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-400">{item.symbol}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Mobile US Clock + FX strip */}
           {isUS && marketClock && (
-            <div className="flex w-full items-center justify-between rounded-xl bg-sky-500/[0.06] border border-sky-500/15 px-2.5 py-1 text-[10px] font-mono text-slate-600 sm:hidden">
+            <div className="flex w-full items-center justify-between gap-2 rounded-xl bg-sky-500/[0.06] border border-sky-500/15 px-2.5 py-1 text-[10px] font-mono text-slate-600 sm:hidden whitespace-nowrap">
               <span>
-                {marketClockLabel(market, marketClock)} {marketClock.local_time}
+                {marketClockLabel(market, marketClock)} · {etShort}
               </span>
               <span className="text-sky-700 font-semibold">
                 {istShort} · $1 = ₹{Number(usdInrRate).toFixed(2)}
@@ -475,9 +454,10 @@ export default function TopNavbar({
             </div>
           )}
 
-          <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2">
+          {/* Velocity-Tilted Account Metric Cards */}
+          <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:items-center sm:gap-2 shrink-0">
             <VelocityTiltCard maxTilt={3.5}>
-              <div className="glass-subpanel rounded-xl px-2.5 py-1.5 sm:px-3">
+              <div className="glass-subpanel rounded-xl px-2.5 py-1.5 sm:px-3 whitespace-nowrap">
                 <div className="text-[10px] uppercase tracking-wider text-slate-500 truncate">
                   Cash
                 </div>
@@ -493,7 +473,7 @@ export default function TopNavbar({
             </VelocityTiltCard>
 
             <VelocityTiltCard maxTilt={3.5}>
-              <div className="glass-subpanel rounded-xl px-2.5 py-1.5 sm:px-3">
+              <div className="glass-subpanel rounded-xl px-2.5 py-1.5 sm:px-3 whitespace-nowrap">
                 <div className="text-[10px] uppercase tracking-wider text-slate-500 truncate">
                   Invested
                 </div>
@@ -509,12 +489,12 @@ export default function TopNavbar({
             </VelocityTiltCard>
 
             <VelocityTiltCard maxTilt={3.5}>
-              <div className="glass-subpanel rounded-xl px-2.5 py-1.5 sm:px-3">
+              <div className="glass-subpanel rounded-xl px-2.5 py-1.5 sm:px-3 whitespace-nowrap">
                 <div className="text-[10px] uppercase tracking-wider text-slate-500 truncate">
                   Unrealized P&amp;L
                 </div>
                 <div
-                  className={`flex flex-wrap items-baseline gap-1 text-xs sm:text-sm font-semibold ${
+                  className={`flex items-baseline gap-1 text-xs sm:text-sm font-semibold ${
                     pnlPositive ? 'text-emerald-600' : 'text-rose-600'
                   }`}
                 >
@@ -535,38 +515,70 @@ export default function TopNavbar({
               </div>
             </VelocityTiltCard>
           </div>
+        </div>
 
-          <div ref={accountMenuRef} className="relative hidden sm:flex items-center gap-2">
+        {/* Row 2: Preset Stock Strip (left) | Market Clock, FX, Sync, Refresh, Account (right) */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-t border-slate-900/[0.06] pt-2">
+          <div className="min-w-0">
+            <TapPillGlide
+              items={presets}
+              activeKey={activeSymbol}
+              onSelect={onSelectSymbol}
+              renderContent={(preset) => {
+                const pct = preset.change_percent;
+                const hasPct = pct !== null && pct !== undefined;
+                return (
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span>{preset.short}</span>
+                    {hasPct && (
+                      <span
+                        className={`font-mono text-[10px] tabular-nums ${
+                          pct >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {pct >= 0 ? '+' : ''}
+                        {Number(pct).toFixed(1)}%
+                      </span>
+                    )}
+                  </span>
+                );
+              }}
+            />
+          </div>
+
+          <div
+            ref={accountMenuRef}
+            className="relative hidden sm:flex flex-wrap items-center justify-end gap-2 shrink-0"
+          >
             {marketClock && (
               <div
                 key={`${market}-${marketClock.market_status}`}
-                className={`animate-badge-pop flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border ${
+                className={`animate-badge-pop inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full px-3 py-1 text-[11px] font-medium border ${
                   marketClock.market_open
                     ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25'
                     : 'bg-slate-900/[0.045] text-slate-600 border-slate-900/[0.08]'
                 }`}
                 title={
                   isUS
-                    ? `US 23/5 Hours (Core 09:30–16:00 ET) · India: ${marketClock.ist_time} · Live FX: $1 = ₹${Number(usdInrRate).toFixed(2)}`
-                    : 'NSE Equity Hours: 09:15 – 15:30 IST (Mon–Fri)'
+                    ? `US 23/5 Hours (Core 09:30–16:00 ET) · NY: ${marketClock.local_time} · India: ${marketClock.ist_time} · Live FX: $1 = ₹${Number(usdInrRate).toFixed(2)}`
+                    : 'NSE Equity Hours: 9:15 AM – 3:30 PM IST (Mon–Fri)'
                 }
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                     marketClock.market_open ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
                   }`}
                 />
                 <span>{marketClockLabel(market, marketClock)}</span>
-                <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                  {marketClock.local_time || marketClock.ist_time}
-                  {isUS && istShort ? ` · ${istShort}` : ''}
+                <span className="font-mono text-[10px] opacity-85 tabular-nums">
+                  {isUS ? `${etShort} · ${istShort}` : marketClock.ist_time || istShort}
                 </span>
               </div>
             )}
 
             {isUS && (
               <div
-                className="hidden lg:flex items-center rounded-full bg-slate-900/[0.045] px-2 py-1 font-mono text-[10px] text-slate-600 border border-slate-900/[0.08]"
+                className="inline-flex items-center whitespace-nowrap shrink-0 rounded-full bg-slate-900/[0.045] px-2.5 py-1 font-mono text-[10px] font-medium text-slate-600 border border-slate-900/[0.08]"
                 title="Live Yahoo Finance USD → INR FX Rate"
               >
                 $1 = ₹{Number(usdInrRate).toFixed(2)}
@@ -575,7 +587,7 @@ export default function TopNavbar({
 
             {lastSyncedAt && (
               <div
-                className="hidden 2xl:flex items-center gap-1 text-[11px] text-slate-500 pr-1"
+                className="hidden lg:inline-flex items-center whitespace-nowrap shrink-0 text-[11px] text-slate-500 px-1"
                 title="Live background sync active"
               >
                 <span className="font-mono">Sync {lastSyncedAt}</span>
@@ -586,18 +598,18 @@ export default function TopNavbar({
               type="button"
               onClick={onRefresh}
               title="Refresh live prices & portfolio now"
-              className="glass-pill flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-700"
+              className="glass-pill flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-700"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : 'text-slate-500'}`}
               />
-              <span className="hidden md:inline">Refresh</span>
+              <span>Refresh</span>
             </MagneticButton>
 
             <MagneticButton
               type="button"
               onClick={() => (accountMenuOpen ? closeAccountMenu() : setAccountMenuOpen(true))}
-              className="glass-pill flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-800"
+              className="glass-pill flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800"
             >
               <Shield className="h-3.5 w-3.5 text-emerald-600" />
               <span>Account</span>

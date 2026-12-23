@@ -458,15 +458,17 @@ export default function PortfolioView({
                           {item.label}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 font-mono tabular-nums">
-                        <span className="text-slate-500">{item.pct}%</span>
-                        <span className="font-semibold text-slate-900">
-                          {formatCurrency(item.value, { market, decimals: 0 })}
-                        </span>
-                        {isUS && (
-                          <span className="text-[10px] text-slate-400">
-                            ({formatUsdInr(item.value, usdInrRate)})
+                      <div className="text-right font-mono tabular-nums whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-2">
+                          <span className="text-slate-500">{item.pct}%</span>
+                          <span className="font-semibold text-slate-900">
+                            {formatCurrency(item.value, { market, decimals: 0 })}
                           </span>
+                        </div>
+                        {isUS && (
+                          <div className="text-[10px] text-slate-400">
+                            {formatUsdInr(item.value, usdInrRate)}
+                          </div>
                         )}
                       </div>
                     </button>
@@ -485,12 +487,18 @@ export default function PortfolioView({
                     {sim.total_orders ?? 0} ({sim.buy_orders ?? 0}B / {sim.sell_orders ?? 0}S)
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex items-start justify-between">
                   <span className="text-slate-500">Total Turnover</span>
-                  <span className="font-mono text-slate-800 tabular-nums">
-                    {formatCurrency(sim.total_turnover ?? 0, { market })}
-                    {isUS ? ` (${formatUsdInr(sim.total_turnover ?? 0, usdInrRate)})` : ''}
-                  </span>
+                  <div className="text-right font-mono tabular-nums whitespace-nowrap">
+                    <div className="text-slate-800">
+                      {formatCurrency(sim.total_turnover ?? 0, { market })}
+                    </div>
+                    {isUS && (
+                      <div className="text-[10px] text-slate-400">
+                        {formatUsdInr(sim.total_turnover ?? 0, usdInrRate)}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Best Closed Trade</span>

@@ -453,9 +453,9 @@ export default function ArenaView({
                       <span>{geminiConfigured ? 'Gemini 3 Flash ✓' : 'Fallback (Add Key)'}</span>
                     </button>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Last Cycle</span>
-                    <span className="font-mono text-[11px] text-slate-700 text-right">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500 whitespace-nowrap">Last Cycle</span>
+                    <span className="font-mono text-[11px] text-slate-700 text-right whitespace-nowrap">
                       {autopilot.last_run_at ? (
                         (() => {
                           const ts = formatTimestampDual(autopilot.last_run_at, market);
@@ -471,9 +471,9 @@ export default function ArenaView({
                       )}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Next Execution</span>
-                    <span className="font-mono text-[11px] text-slate-700 text-right">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500 whitespace-nowrap">Next Execution</span>
+                    <span className="font-mono text-[11px] text-slate-700 text-right whitespace-nowrap">
                       {!autopilot.enabled ? (
                         <span className="text-slate-400">Paused (Autopilot OFF)</span>
                       ) : autopilot.next_run_at ? (
@@ -622,10 +622,14 @@ export default function ArenaView({
                                 {formatCurrency(pos.avg_buy_price, { market })}
                               </div>
                             </div>
-                            <div className="text-right font-mono tabular-nums">
+                            <div className="text-right font-mono tabular-nums whitespace-nowrap">
                               <div className="font-medium text-slate-900">
                                 {formatCurrency(pos.market_value, { market })}
-                                {isUS ? ` · ${formatUsdInr(pos.market_value, usdInrRate)}` : ''}
+                                {isUS && (
+                                  <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+                                    {formatUsdInr(pos.market_value, usdInrRate)}
+                                  </span>
+                                )}
                               </div>
                               <div className={pnlPos ? 'text-emerald-600' : 'text-rose-600'}>
                                 {formatCurrency(pos.unrealized_pnl, { market, signed: true })} (
@@ -717,13 +721,13 @@ export default function ArenaView({
                             {entry.executed && entry.quantity > 0 ? ` ${entry.quantity} sh` : ''}
                           </span>
 
-                          <span className="font-mono text-[11px] text-slate-600">
+                          <span className="font-mono text-[11px] text-slate-600 whitespace-nowrap">
                             @ {formatCurrency(entry.price, { market })}
                             {isUS ? ` (${formatUsdInr(entry.price, usdInrRate)})` : ''}
                           </span>
                         </div>
 
-                        <span className="font-mono text-[10px] text-slate-400 text-right">
+                        <span className="font-mono text-[10px] text-slate-400 text-right whitespace-nowrap">
                           {(() => {
                             const ts = formatTimestampDual(entry.timestamp, market);
                             return ts.ist ? `${ts.primary} · ${ts.ist}` : ts.primary;

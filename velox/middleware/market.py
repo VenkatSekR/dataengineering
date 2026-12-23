@@ -28,8 +28,12 @@ def normalize_market(raw_market: str | None) -> MarketCode:
     return "US" if (raw_market or "").strip().upper() == "US" else "IN"
 
 
+def _fmt_12h_ist(dt_ist: datetime) -> str:
+    return dt_ist.strftime("%I:%M:%S %p IST").lstrip("0")
+
+
 def get_nse_market_clock(now: datetime | None = None) -> dict[str, Any]:
-    """Return Indian NSE Equity market clock status in IST (09:15 - 15:30 Mon-Fri)."""
+    """Return Indian NSE Equity market clock status in IST (9:15 AM - 3:30 PM Mon-Fri)."""
     now_ist = (now or datetime.now(IST)).astimezone(IST)
     is_weekday = now_ist.weekday() < 5
     open_dt = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
@@ -47,15 +51,16 @@ def get_nse_market_clock(now: datetime | None = None) -> dict[str, Any]:
         status = "CLOSED"
         price_source = "CLOSING_PRICE"
 
+    ist_str = _fmt_12h_ist(now_ist)
     return {
         "market": "IN",
         "market_open": market_open,
         "market_status": status,
         "price_source": price_source,
-        "local_time": now_ist.strftime("%H:%M:%S IST"),
-        "ist_time": now_ist.strftime("%H:%M:%S IST"),
+        "local_time": ist_str,
+        "ist_time": ist_str,
         "ist_date": now_ist.strftime("%Y-%m-%d"),
-        "session_hours": "09:15 – 15:30 IST",
+        "session_hours": "9:15 AM – 3:30 PM IST",
     }
 
 
@@ -105,7 +110,7 @@ def get_us_market_clock(now: datetime | None = None) -> dict[str, Any]:
         "market_status": status,
         "price_source": price_source,
         "local_time": f"{now_et.strftime('%H:%M:%S')} {tz_abbr}",
-        "ist_time": now_ist.strftime("%H:%M:%S IST"),
+        "ist_time": _fmt_12h_ist(now_ist),
         "ist_date": now_et.strftime("%Y-%m-%d"),
         "session_hours": "23/5 (09:30–16:00 ET Core)",
     }

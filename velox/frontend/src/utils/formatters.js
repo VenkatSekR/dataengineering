@@ -71,20 +71,37 @@ export function formatVolume(vol, market = 'IN') {
   return num.toLocaleString('en-IN');
 }
 
+function upperAmPm(str) {
+  return String(str || '').replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+}
+
 export function formatTimestampMarket(isoString, market = 'IN') {
   if (!isoString) return '—';
   const isUS = String(market).toUpperCase() === 'US';
   try {
     const date = new Date(isoString);
-    return date.toLocaleString(isUS ? 'en-US' : 'en-IN', {
-      timeZone: isUS ? 'America/New_York' : 'Asia/Kolkata',
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
+    if (isUS) {
+      return date.toLocaleString('en-US', {
+        timeZone: 'America/New_York',
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+    }
+    return upperAmPm(
+      date.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      })
+    );
   } catch {
     return isoString;
   }
@@ -114,14 +131,16 @@ export function formatChartTimeMarket(unixSeconds, market = 'IN') {
   const isUS = String(market).toUpperCase() === 'US';
   const date = new Date(Number(unixSeconds) * 1000);
   if (!isUS) {
-    return date.toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
+    return upperAmPm(
+      date.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      })
+    );
   }
   const etStr = date.toLocaleString('en-US', {
     timeZone: 'America/New_York',
@@ -131,12 +150,14 @@ export function formatChartTimeMarket(unixSeconds, market = 'IN') {
     minute: '2-digit',
     hour12: false,
   });
-  const istStr = date.toLocaleTimeString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  const istStr = upperAmPm(
+    date.toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    })
+  );
   return `${etStr} ET · ${istStr} IST`;
 }
 
@@ -151,6 +172,16 @@ export function formatChartTickMarket(unixSeconds, tickMarkType, market = 'IN') 
       day: '2-digit',
       month: 'short',
     });
+  }
+  if (!isUS) {
+    return upperAmPm(
+      date.toLocaleTimeString(loc, {
+        timeZone: tz,
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      })
+    );
   }
   return date.toLocaleTimeString(loc, {
     timeZone: tz,

@@ -101,7 +101,7 @@ function readInitialNavState() {
 
 function computeLocalClock(market = 'IN') {
   const now = new Date();
-  const istParts = new Intl.DateTimeFormat('en-GB', {
+  const ist24Parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
     weekday: 'short',
     hour: '2-digit',
@@ -111,13 +111,16 @@ function computeLocalClock(market = 'IN') {
   }).formatToParts(now);
 
   const partVal = (parts, type) => parts.find((p) => p.type === type)?.value || '';
-  const istHh = Number(partVal(istParts, 'hour'));
-  const istMm = Number(partVal(istParts, 'minute'));
-  const istSs = partVal(istParts, 'second');
-  const istTimeStr = `${String(istHh).padStart(2, '0')}:${String(istMm).padStart(2, '0')}:${istSs} IST`;
+  const istHh = Number(partVal(ist24Parts, 'hour')) % 24;
+  const istMm = Number(partVal(ist24Parts, 'minute'));
+  const istSs = partVal(ist24Parts, 'second');
+  const istPeriod = istHh >= 12 ? 'PM' : 'AM';
+  const ist12Hh = istHh % 12 === 0 ? 12 : istHh % 12;
+  const istTimeStr = `${ist12Hh}:${String(istMm).padStart(2, '0')}:${istSs} ${istPeriod} IST`;
+  const istShortStr = `${ist12Hh}:${String(istMm).padStart(2, '0')} ${istPeriod} IST`;
 
   if (market === 'IN') {
-    const wd = partVal(istParts, 'weekday');
+    const wd = partVal(ist24Parts, 'weekday');
     const isWeekday = !['Sat', 'Sun'].includes(wd);
     const totalMins = istHh * 60 + istMm;
     const marketOpen = isWeekday && totalMins >= 9 * 60 + 15 && totalMins < 15 * 60 + 30;
@@ -130,6 +133,7 @@ function computeLocalClock(market = 'IN') {
       price_source: marketOpen ? 'LIVE_MARKET' : 'CLOSING_PRICE',
       local_time: istTimeStr,
       ist_time: istTimeStr,
+      ist_short: istShortStr,
     };
   }
 
@@ -184,6 +188,7 @@ function computeLocalClock(market = 'IN') {
     price_source: priceSource,
     local_time: `${String(etHh).padStart(2, '0')}:${String(etMm).padStart(2, '0')}:${etSs} ${tzName}`,
     ist_time: istTimeStr,
+    ist_short: istShortStr,
   };
 }
 
@@ -243,13 +248,15 @@ export default function App() {
   }, []);
 
   const markSynced = useCallback(() => {
-    const nowStr = new Date().toLocaleTimeString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
+    const nowStr = new Date()
+      .toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      })
+      .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
     setLastSyncedAt(`${nowStr} IST`);
   }, []);
 

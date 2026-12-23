@@ -357,7 +357,7 @@ export default function TradingChart({
               {price > 0 ? (
                 <>
                   <div
-                    className={`inline-block rounded-lg px-2 py-0.5 text-xl sm:text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-250 ${
+                    className={`inline-flex flex-wrap items-baseline gap-x-2 rounded-lg px-2 py-0.5 text-xl sm:text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-250 ${
                       tickFlash === 'up'
                         ? 'bg-emerald-500/15 text-emerald-700'
                         : tickFlash === 'down'
@@ -365,15 +365,15 @@ export default function TradingChart({
                           : 'text-slate-900'
                     }`}
                   >
-                    {formatCurrency(price, { market })}
+                    <span className="whitespace-nowrap">{formatCurrency(price, { market })}</span>
                     {isUS && (
-                      <span className="ml-2 text-xs font-mono font-normal text-slate-500">
+                      <span className="text-xs font-mono font-normal text-slate-500 whitespace-nowrap">
                         {formatUsdInr(price, usdInrRate)}
                       </span>
                     )}
                   </div>
                   <div
-                    className={`text-xs font-semibold tabular-nums ${
+                    className={`text-xs font-semibold tabular-nums whitespace-nowrap ${
                       isPositive ? 'text-emerald-600' : 'text-rose-600'
                     }`}
                   >
@@ -393,7 +393,7 @@ export default function TradingChart({
               )}
             </div>
 
-            <div className="flex items-center gap-3 border-l border-slate-900/[0.08] pl-3 sm:pl-4 text-xs">
+            <div className="flex items-start gap-3 border-l border-slate-900/[0.08] pl-3 sm:pl-4 text-xs whitespace-nowrap">
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">High</div>
                 <div className="font-mono text-slate-700 tabular-nums">

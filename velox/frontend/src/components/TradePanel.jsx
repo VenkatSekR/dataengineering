@@ -101,19 +101,25 @@ export default function TradePanel({
     <SpotlightCard className="h-full">
       <aside className="glass-panel flex flex-col justify-between rounded-2xl p-4 sm:p-5 h-full">
         <div>
-          <div className="flex items-center justify-between pb-3 border-b border-slate-900/[0.07]">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">Order Ticket</h2>
-              <p className="text-[11px] text-slate-500">
-                {marketClock?.market_open ? 'Live Market Execution' : 'After-Hours Closing Price'} ·{' '}
-                {shortTicker(symbol)}
-              </p>
-            </div>
-            <span className="rounded-lg bg-slate-900/[0.05] px-2 py-1 font-mono text-[11px] font-medium text-slate-700 border border-slate-900/[0.07]">
-              {price > 0 ? formatCurrency(price, { market }) : '—'}
-              {isUS && price > 0 ? ` · ${formatUsdInr(price, usdInrRate)}` : ''}
-            </span>
+        <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-900/[0.07]">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900">Order Ticket</h2>
+            <p className="text-[11px] text-slate-500 truncate">
+              {marketClock?.market_open ? 'Live Market Execution' : 'After-Hours Closing Price'} ·{' '}
+              {shortTicker(symbol)}
+            </p>
           </div>
+          <div className="shrink-0 rounded-lg bg-slate-900/[0.05] px-2.5 py-1 text-right font-mono tabular-nums border border-slate-900/[0.07]">
+            <div className="text-[11px] font-medium text-slate-800 whitespace-nowrap">
+              {price > 0 ? formatCurrency(price, { market }) : '—'}
+            </div>
+            {isUS && price > 0 && (
+              <div className="text-[10px] text-slate-500 whitespace-nowrap">
+                {formatUsdInr(price, usdInrRate)}
+              </div>
+            )}
+          </div>
+        </div>
 
           <div className="mt-4">
             <SquashSegmentedControl
@@ -244,9 +250,9 @@ export default function TradePanel({
           />
 
           {position && (
-            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
               <span>Current Position</span>
-              <span className="font-mono text-slate-700 tabular-nums">
+              <span className="font-mono text-slate-700 tabular-nums whitespace-nowrap">
                 {position.quantity} sh · Avg {formatCurrency(position.avg_buy_price, { market })}
                 {isUS ? ` (${formatUsdInr(position.avg_buy_price, usdInrRate)})` : ''}
               </span>
