@@ -201,7 +201,9 @@ class ArenaManager:
                     new_logs.append({**dec, "engine": ai_res["engine"], "timestamp": now_iso})
 
             if target in ("all", "python"):
-                py_res = run_python_quant_cycle(self.python_store, research_items)
+                py_res = run_python_quant_cycle(
+                    self.python_store, research_items, market=self.market
+                )
                 with self._lock:
                     self._config["last_python_engine"] = py_res["engine"]
                 for dec in py_res["decisions"]:
