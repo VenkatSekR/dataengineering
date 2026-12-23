@@ -214,6 +214,22 @@ export default function App() {
     setAuthenticated(false);
   }, []);
 
+  const fetchArena = useCallback(async () => {
+    if (!authenticated) return;
+    try {
+      const res = await fetch('/api/arena', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (res.ok) {
+        setArena(await res.json());
+      }
+    } catch {
+      // silent
+    }
+  }, [authenticated]);
+
   const fetchPresetsAndPortfolio = useCallback(async () => {
     if (!authenticated) return;
     try {
@@ -509,22 +525,6 @@ export default function App() {
     },
     [activeQuote, portfolio, pushToast]
   );
-
-  const fetchArena = useCallback(async () => {
-    if (!authenticated) return;
-    try {
-      const res = await fetch('/api/arena', { credentials: 'same-origin' });
-      if (res.status === 401) {
-        setAuthenticated(false);
-        return;
-      }
-      if (res.ok) {
-        setArena(await res.json());
-      }
-    } catch {
-      // silent
-    }
-  }, [authenticated]);
 
   const handleRunArenaCycle = useCallback(
     async (competitor = 'all') => {
