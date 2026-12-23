@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-charts';
 import { Activity, CandlestickChart, TrendingUp } from 'lucide-react';
 import { SquashSegmentedControl } from './MotionPrimitives';
-import { formatINR, formatPercent, formatVolume, shortTicker } from '../utils/formatters';
+import {
+  formatChartTickIST,
+  formatChartTimeIST,
+  formatINR,
+  formatPercent,
+  formatVolume,
+  shortTicker,
+} from '../utils/formatters';
 
 const TIMEFRAME_OPTIONS = [
   { value: '1D', label: '1D' },
@@ -31,8 +38,11 @@ export default function TradingChart({
   const mainSeriesRef = useRef(null);
   const volumeSeriesRef = useRef(null);
   const avgPriceLineRef = useRef(null);
+  const prevPriceRef = useRef(null);
+  const prevSymbolRef = useRef(symbol);
 
   const [chartType, setChartType] = useState('candles');
+  const [tickFlash, setTickFlash] = useState(null); // 'up' | 'down' | null
 
   // Light Apple-themed TradingView Lightweight Charts initialization
   useEffect(() => {
@@ -87,8 +97,10 @@ export default function TradingChart({
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 6,
+        tickMarkFormatter: (time, tickMarkType) => formatChartTickIST(time, tickMarkType),
       },
       localization: {
+        timeFormatter: (time) => formatChartTimeIST(time),
         priceFormatter: (price) =>
           `₹${Number(price).toLocaleString('en-IN', {
             minimumFractionDigits: 2,
@@ -250,6 +262,49 @@ export default function TradingChart({
   const isPositive = change >= 0;
   const hasCandles = Boolean(candles && candles.length > 0);
 
+  // StockGro-like live price tick flash + live rightmost candle update
+  useEffect(() => {
+    if (prevSymbolRef.current !== symbol) {
+      prevSymbolRef.current = symbol;
+      prevPriceRef.current = price > 0 ? price : null;
+      setTickFlash(null);
+      return;
+    }
+
+    const livePrice = Number(quote?.price ?? 0);
+    if (livePrice <= 0) return;
+
+    if (prevPriceRef.current !== null && livePrice !== prevPriceRef.current) {
+      setTickFlash(livePrice > prevPriceRef.current ? 'up' : 'down');
+      const timer = setTimeout(() => setTickFlash(null), 650);
+      prevPriceRef.current = livePrice;
+
+      // Update rightmost candle/area point live without resetting zoom
+      const series = mainSeriesRef.current;
+      const lastBar = candles?.[candles.length - 1];
+      if (series && lastBar) {
+        try {
+          if (chartType === 'candles') {
+            series.update({
+              time: lastBar.time,
+              open: lastBar.open,
+              high: Math.max(lastBar.high, livePrice),
+              low: Math.min(lastBar.low, livePrice),
+              close: livePrice,
+            });
+          } else {
+            series.update({ time: lastBar.time, value: livePrice });
+          }
+        } catch {
+          // ignore if series hasn't loaded data yet
+        }
+      }
+      return () => clearTimeout(timer);
+    }
+
+    prevPriceRef.current = livePrice;
+  }, [quote?.price, symbol, candles, chartType]);
+
   return (
     <section className="glass-panel flex flex-col rounded-2xl p-3.5 sm:p-5 h-full">
       {/* Chart Top Header */}
@@ -292,7 +347,15 @@ export default function TradingChart({
           <div className="text-left sm:text-right">
             {price > 0 ? (
               <>
-                <div className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 tabular-nums transition-opacity duration-300">
+                <div
+                  className={`inline-block rounded-lg px-2 py-0.5 text-xl sm:text-2xl font-semibold tracking-tight tabular-nums transition-colors duration-300 ${
+                    tickFlash === 'up'
+                      ? 'bg-emerald-500/15 text-emerald-700'
+                      : tickFlash === 'down'
+                        ? 'bg-rose-500/15 text-rose-700'
+                        : 'text-slate-900'
+                  }`}
+                >
                   {formatINR(price)}
                 </div>
                 <div

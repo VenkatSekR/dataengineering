@@ -55,3 +55,32 @@ export function shortTicker(symbol) {
   if (!symbol) return '';
   return symbol.replace(/\.NS$/i, '');
 }
+
+export function formatChartTimeIST(unixSeconds) {
+  const date = new Date(Number(unixSeconds) * 1000);
+  return date.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+export function formatChartTickIST(unixSeconds, tickMarkType) {
+  const date = new Date(Number(unixSeconds) * 1000);
+  if (tickMarkType <= 2) {
+    return date.toLocaleDateString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+    });
+  }
+  return date.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}

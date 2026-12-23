@@ -326,15 +326,23 @@ export function HoldToConfirmButton({
   className = '',
 }) {
   const [progress, setProgress] = useState(0);
-  const [state, setState] = useState('idle'); // 'idle' | 'holding' | 'done'
+  const [state, setState] = useState('idle'); // 'idle' | 'holding' | 'done' | 'hint'
   const rafRef = useRef(null);
   const startRef = useRef(0);
+  const hintTimerRef = useRef(null);
 
   const cancelHold = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    if (state !== 'done') {
-      setState('idle');
+    if (state === 'holding') {
+      const elapsed = performance.now() - startRef.current;
       setProgress(0);
+      if (elapsed < durationMs) {
+        setState('hint');
+        clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = setTimeout(() => setState('idle'), 1100);
+      } else {
+        setState('idle');
+      }
     }
   };
 
@@ -360,7 +368,13 @@ export function HoldToConfirmButton({
     rafRef.current = requestAnimationFrame(tick);
   };
 
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(rafRef.current);
+      clearTimeout(hintTimerRef.current);
+    },
+    []
+  );
 
   return (
     <button
@@ -385,6 +399,8 @@ export function HoldToConfirmButton({
           </>
         ) : state === 'holding' ? (
           <span>{holdingLabel}</span>
+        ) : state === 'hint' ? (
+          <span>Press &amp; Hold 1s</span>
         ) : (
           <span>{idleLabel}</span>
         )}

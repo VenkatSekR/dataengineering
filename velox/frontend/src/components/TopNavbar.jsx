@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Lock,
   PieChart,
+  RefreshCw,
   RotateCcw,
   Search,
   Shield,
@@ -80,6 +81,8 @@ export default function TopNavbar({
   activeSymbol,
   onSelectSymbol,
   portfolio,
+  onRefresh,
+  isRefreshing,
   onOpenReset,
   onLock,
   marketClock,
@@ -229,8 +232,16 @@ export default function TopNavbar({
               </div>
             </div>
 
-            {/* Compact mobile Account/Lock trigger */}
+            {/* Compact mobile Refresh/Reset/Lock trigger */}
             <div className="flex items-center gap-1.5 sm:hidden">
+              <button
+                type="button"
+                onClick={onRefresh}
+                aria-label="Refresh Live Prices"
+                className="glass-pill flex h-10 w-10 items-center justify-center rounded-xl text-slate-700"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : ''}`} />
+              </button>
               <button
                 type="button"
                 onClick={onOpenReset}
@@ -409,11 +420,23 @@ export default function TopNavbar({
             {lastSyncedAt && (
               <div
                 className="hidden 2xl:flex items-center gap-1 text-[11px] text-slate-500 pr-1"
-                title="Silent background sync active (15s)"
+                title="Live background sync active"
               >
                 <span className="font-mono">Sync {lastSyncedAt}</span>
               </div>
             )}
+
+            <MagneticButton
+              type="button"
+              onClick={onRefresh}
+              title="Refresh live prices & portfolio now"
+              className="glass-pill flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : 'text-slate-500'}`}
+              />
+              <span className="hidden md:inline">Refresh</span>
+            </MagneticButton>
 
             <MagneticButton
               type="button"

@@ -18,7 +18,49 @@ const DEFAULT_PRESETS = [
   { symbol: 'TATAMOTORS.NS', short: 'TATAMOTORS', name: 'Tata Motors Ltd' },
 ];
 
-const POLL_INTERVAL_MS = 15000;
+const LIVE_QUOTE_POLL_MS = 2500;
+const LIVE_PORTFOLIO_POLL_MS = 5000;
+const CLOSED_POLL_MS = 15000;
+const NAV_STORAGE_KEY = 'velox_nav_state';
+const VALID_PAGES = new Set(['terminal', 'portfolio', 'arena']);
+const VALID_TFS = new Set(['1D', '1W', '1M', '1Y']);
+
+function readInitialNavState() {
+  let page = 'terminal';
+  let symbol = 'RELIANCE.NS';
+  let tf = '1M';
+
+  try {
+    const rawSaved = localStorage.getItem(NAV_STORAGE_KEY);
+    if (rawSaved) {
+      const parsed = JSON.parse(rawSaved);
+      if (VALID_PAGES.has(parsed.page)) page = parsed.page;
+      if (typeof parsed.symbol === 'string' && parsed.symbol.trim()) symbol = parsed.symbol.trim().toUpperCase();
+      if (VALID_TFS.has(parsed.tf)) tf = parsed.tf;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  try {
+    const hash = window.location.hash.replace(/^#/, '');
+    if (hash) {
+      const [hPage, hQuery] = hash.split('?');
+      if (VALID_PAGES.has(hPage)) page = hPage;
+      if (hQuery) {
+        const params = new URLSearchParams(hQuery);
+        const s = params.get('symbol');
+        const t = params.get('tf');
+        if (s && s.trim()) symbol = s.trim().toUpperCase();
+        if (t && VALID_TFS.has(t.toUpperCase())) tf = t.toUpperCase();
+      }
+    }
+  } catch {
+    // ignore hash errors
+  }
+
+  return { page, symbol, tf };
+}
 
 function computeLocalISTClock() {
   const now = new Date();
@@ -52,12 +94,13 @@ function computeLocalISTClock() {
 }
 
 export default function App() {
+  const initialNav = useMemo(() => readInitialNavState(), []);
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
 
-  const [activePage, setActivePage] = useState('terminal'); // 'terminal' | 'portfolio' | 'arena'
-  const [activeSymbol, setActiveSymbol] = useState('RELIANCE.NS');
-  const [timeframe, setTimeframe] = useState('1M');
+  const [activePage, setActivePage] = useState(initialNav.page); // 'terminal' | 'portfolio' | 'arena'
+  const [activeSymbol, setActiveSymbol] = useState(initialNav.symbol);
+  const [timeframe, setTimeframe] = useState(initialNav.tf);
 
   const [arena, setArena] = useState(null);
 
@@ -103,6 +146,36 @@ export default function App() {
       hour12: false,
     });
     setLastSyncedAt(`${nowStr} IST`);
+  }, []);
+
+  // Persist current page, symbol, and timeframe across refreshes & Safari reloads
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        NAV_STORAGE_KEY,
+        JSON.stringify({ page: activePage, symbol: activeSymbol, tf: timeframe })
+      );
+      const nextHash =
+        activePage === 'terminal'
+          ? `#terminal?symbol=${encodeURIComponent(activeSymbol)}&tf=${timeframe}`
+          : `#${activePage}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, '', nextHash);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activePage, activeSymbol, timeframe]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = readInitialNavState();
+      setActivePage(next.page);
+      setActiveSymbol(next.symbol);
+      setTimeframe(next.tf);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   // Live 1-second IST India NSE market clock tick
@@ -236,6 +309,33 @@ export default function App() {
     [authenticated, markSynced, pushToast]
   );
 
+  const fetchLiveQuoteOnly = useCallback(
+    async (symbol, { force = false } = {}) => {
+      if (!authenticated) return;
+      try {
+        const suffix = force ? '?force=true' : '';
+        const qRes = await fetch(`/api/market/quote/${encodeURIComponent(symbol)}${suffix}`, {
+          credentials: 'same-origin',
+        });
+        if (qRes.status === 401) {
+          setAuthenticated(false);
+          return;
+        }
+        if (qRes.ok) {
+          const qData = await qRes.json();
+          quoteCacheRef.current.set(symbol, qData);
+          if (symbol === activeSymbolRef.current) {
+            setActiveQuote(qData);
+          }
+          markSynced();
+        }
+      } catch {
+        // silent
+      }
+    },
+    [authenticated, markSynced]
+  );
+
   useEffect(() => {
     if (!authenticated) return;
     fetchSymbolData(activeSymbol, timeframe);
@@ -246,14 +346,47 @@ export default function App() {
     fetchPresetsAndPortfolio();
   }, [authenticated, fetchPresetsAndPortfolio]);
 
+  // High-frequency live quote ticks (2.5s) when NSE is open
   useEffect(() => {
     if (!authenticated) return;
+    const ms = marketClock.market_open ? LIVE_QUOTE_POLL_MS : CLOSED_POLL_MS;
     const id = setInterval(() => {
-      fetchSymbolData(activeSymbolRef.current, timeframeRef.current, { silent: true });
-      fetchPresetsAndPortfolio();
-    }, POLL_INTERVAL_MS);
+      if (activePage === 'terminal') {
+        fetchLiveQuoteOnly(activeSymbolRef.current);
+      }
+    }, ms);
     return () => clearInterval(id);
-  }, [authenticated, fetchSymbolData, fetchPresetsAndPortfolio]);
+  }, [authenticated, marketClock.market_open, activePage, fetchLiveQuoteOnly]);
+
+  // Background portfolio, presets & arena sync (5s open / 15s closed)
+  useEffect(() => {
+    if (!authenticated) return;
+    const ms = marketClock.market_open ? LIVE_PORTFOLIO_POLL_MS : CLOSED_POLL_MS;
+    const id = setInterval(() => {
+      fetchPresetsAndPortfolio();
+      if (activePage === 'arena') {
+        fetchArena();
+      }
+    }, ms);
+    return () => clearInterval(id);
+  }, [authenticated, marketClock.market_open, activePage, fetchPresetsAndPortfolio, fetchArena]);
+
+  const handleManualRefresh = useCallback(async () => {
+    if (!authenticated) return;
+    setIsRefreshing(true);
+    try {
+      await Promise.all([
+        fetchLiveQuoteOnly(activeSymbolRef.current, { force: true }),
+        fetchPresetsAndPortfolio(),
+        activePage === 'arena' ? fetchArena() : Promise.resolve(),
+      ]);
+      if (activePage === 'terminal') {
+        fetchSymbolData(activeSymbolRef.current, timeframeRef.current, { silent: true });
+      }
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [authenticated, activePage, fetchArena, fetchLiveQuoteOnly, fetchPresetsAndPortfolio, fetchSymbolData]);
 
   const handleSelectSymbol = useCallback((nextSymbol) => {
     const normalized = nextSymbol.trim().toUpperCase();
@@ -549,6 +682,8 @@ export default function App() {
           activeSymbol={activeSymbol}
           onSelectSymbol={handleSelectSymbol}
           portfolio={portfolio}
+          onRefresh={handleManualRefresh}
+          isRefreshing={isRefreshing}
           onOpenReset={() => {
             setResetScope('all');
             setResetOpen(true);

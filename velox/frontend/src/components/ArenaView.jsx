@@ -17,6 +17,8 @@ import {
   VelocityTiltCard,
 } from './MotionPrimitives';
 import {
+  formatChartTickIST,
+  formatChartTimeIST,
   formatINR,
   formatPercent,
   formatTimestampIST,
@@ -131,8 +133,10 @@ export default function ArenaView({
         timeVisible: true,
         secondsVisible: true,
         rightOffset: 4,
+        tickMarkFormatter: (time, tickMarkType) => formatChartTickIST(time, tickMarkType),
       },
       localization: {
+        timeFormatter: (time) => formatChartTimeIST(time),
         priceFormatter: (price) =>
           `₹${Number(price).toLocaleString('en-IN', {
             minimumFractionDigits: 2,

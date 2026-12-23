@@ -141,6 +141,9 @@ class MarketDataService:
         self._quote_cache: TTLCache[str, dict[str, Any]] = TTLCache(
             maxsize=256, ttl=CACHE_TTL_SECONDS
         )
+        self._live_quote_cache: TTLCache[str, dict[str, Any]] = TTLCache(
+            maxsize=256, ttl=2
+        )
         self._history_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(
             maxsize=512, ttl=CACHE_TTL_SECONDS
         )
@@ -168,7 +171,6 @@ class MarketDataService:
         for candidate in self._candidate_symbols(symbol):
             try:
                 ticker = yf.Ticker(candidate)
-                hist = ticker.history(period="5d", interval="1d", auto_adjust=False)
                 fast_info = getattr(ticker, "fast_info", None)
 
                 live_price = 0.0
@@ -194,6 +196,14 @@ class MarketDataService:
                         exchange = str(fast_info.get("exchange") or "NSE")
                     except Exception:
                         pass
+
+                # During open market, skip heavy daily history if fast_info already has live tick + prev_close
+                need_daily_hist = (not market_open) or live_price <= 0 or prev_close <= 0
+                hist = (
+                    ticker.history(period="5d", interval="1d", auto_adjust=False)
+                    if need_daily_hist
+                    else None
+                )
 
                 if hist is not None and not hist.empty:
                     hist = hist.dropna(subset=["Close"])
@@ -257,18 +267,21 @@ class MarketDataService:
 
         raise ValueError(f"Market quote unavailable for {symbol}" + (f": {last_error}" if last_error else ""))
 
-    def get_quote(self, raw_symbol: str) -> dict[str, Any]:
+    def get_quote(self, raw_symbol: str, force: bool = False) -> dict[str, Any]:
         symbol = normalize_nse_symbol(raw_symbol)
         clock = get_nse_market_clock()
-        with self._lock:
-            cached = self._quote_cache.get(symbol)
-            if cached is not None:
-                return {**cached, **clock, "cached": True}
+        cache = self._live_quote_cache if clock["market_open"] else self._quote_cache
+        if not force:
+            with self._lock:
+                cached = cache.get(symbol)
+                if cached is not None:
+                    return {**cached, **clock, "cached": True}
 
         future = self._executor.submit(self._fetch_quote_sync, symbol)
         try:
             data = future.result(timeout=YF_TIMEOUT_SECONDS)
             with self._lock:
+                cache[symbol] = data
                 self._quote_cache[symbol] = data
                 self._stale_quotes[symbol] = data
             return data
@@ -280,18 +293,23 @@ class MarketDataService:
                     return {**stale, **clock, "cached": True, "stale": True}
             raise ValueError(f"Unable to fetch quote for {symbol}. Verify ticker and network connectivity.")
 
-    def get_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+    def get_quotes(self, symbols: list[str], force: bool = False) -> dict[str, dict[str, Any]]:
         normalized = [normalize_nse_symbol(s) for s in symbols if s.strip()]
+        clock = get_nse_market_clock()
+        cache = self._live_quote_cache if clock["market_open"] else self._quote_cache
         results: dict[str, dict[str, Any]] = {}
         missing: list[str] = []
 
-        with self._lock:
-            for sym in normalized:
-                cached = self._quote_cache.get(sym)
-                if cached is not None:
-                    results[sym] = {**cached, "cached": True}
-                else:
-                    missing.append(sym)
+        if not force:
+            with self._lock:
+                for sym in normalized:
+                    cached = cache.get(sym)
+                    if cached is not None:
+                        results[sym] = {**cached, **clock, "cached": True}
+                    else:
+                        missing.append(sym)
+        else:
+            missing = normalized
 
         if not missing:
             return results
@@ -301,6 +319,7 @@ class MarketDataService:
             try:
                 data = future.result(timeout=YF_TIMEOUT_SECONDS)
                 with self._lock:
+                    cache[sym] = data
                     self._quote_cache[sym] = data
                     self._stale_quotes[sym] = data
                 results[sym] = data
@@ -309,7 +328,7 @@ class MarketDataService:
                 with self._lock:
                     stale = self._stale_quotes.get(sym)
                     if stale is not None:
-                        results[sym] = {**stale, "cached": True, "stale": True}
+                        results[sym] = {**stale, **clock, "cached": True, "stale": True}
         return results
 
     def _fetch_history_sync(self, symbol: str, timeframe: str) -> dict[str, Any]:

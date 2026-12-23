@@ -169,9 +169,9 @@ def search_stocks(q: str = Query(default="", max_length=40)):
 
 
 @app.get("/api/market/quote/{symbol}")
-def get_quote(symbol: str):
+def get_quote(symbol: str, force: bool = Query(default=False)):
     try:
-        return market_service.get_quote(symbol)
+        return market_service.get_quote(symbol, force=force)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
