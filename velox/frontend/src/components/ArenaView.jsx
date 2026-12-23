@@ -404,7 +404,7 @@ export default function ArenaView({
                   className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline"
                 >
                   <KeyRound className="h-3 w-3" />
-                  <span>{geminiConfigured ? 'Gemini 2.5 Flash ✓' : 'Fallback (Add Key)'}</span>
+                  <span>{geminiConfigured ? 'Gemini 3 Flash ✓' : 'Fallback (Add Key)'}</span>
                 </button>
               </div>
               <div className="flex items-center justify-between">

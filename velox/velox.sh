@@ -32,10 +32,17 @@ is_running() {
   if [[ -f "$pid_file" ]]; then
     local pid
     pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      return 0
+    if [[ -n "$pid" ]]; then
+      if kill -0 "$pid" 2>/dev/null; then
+        return 0
+      fi
+      # Only remove stale PID file if process genuinely does not exist
+      if ! ps -p "$pid" >/dev/null 2>&1; then
+        rm -f "$pid_file"
+      else
+        return 0
+      fi
     fi
-    rm -f "$pid_file"
   fi
   return 1
 }

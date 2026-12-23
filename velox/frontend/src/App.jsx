@@ -595,7 +595,7 @@ export default function App() {
           pushToast(
             'success',
             'Gemini Config Saved',
-            geminiApiKey ? 'Gemini 2.5 Flash enabled.' : 'Cleared custom key.'
+            geminiApiKey ? 'Gemini 3 Flash enabled.' : 'Cleared custom key.'
           );
         }
       } catch {

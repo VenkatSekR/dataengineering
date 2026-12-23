@@ -11,9 +11,11 @@ from backend.portfolio import PortfolioStore
 
 logger = logging.getLogger("velox.agent.ai")
 
-GEMINI_ENDPOINT = (
-    "https://generativelanguage.googleapis.com/v1beta/models/"
-    "gemini-2.5-flash:generateContent"
+GEMINI_MODELS = (
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
 )
 MAX_AI_POSITION_WEIGHT = 0.22  # Max 22% of equity per stock
 
@@ -67,32 +69,43 @@ def _build_gemini_prompt(
     )
 
 
-def _call_gemini(prompt: str, api_key: str) -> list[dict[str, Any]]:
-    resp = requests.post(
-        GEMINI_ENDPOINT,
-        params={"key": api_key},
-        json={
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.25,
-                "responseMimeType": "application/json",
-            },
-        },
-        timeout=15,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    text = (
-        data.get("candidates", [{}])[0]
-        .get("content", {})
-        .get("parts", [{}])[0]
-        .get("text", "{}")
-    )
-    parsed = json.loads(text)
-    decisions = parsed.get("decisions", [])
-    if not isinstance(decisions, list):
-        raise ValueError("Gemini returned invalid decisions format.")
-    return decisions
+def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
+    last_error: Exception | None = None
+    for model in GEMINI_MODELS:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(
+                endpoint,
+                headers={"x-goog-api-key": api_key},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0.25,
+                        "responseMimeType": "application/json",
+                    },
+                },
+                timeout=18,
+            )
+            if resp.status_code in (404, 429, 503):
+                last_error = ValueError(f"{model} returned HTTP {resp.status_code}")
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            text = (
+                data.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "{}")
+            )
+            parsed = json.loads(text)
+            decisions = parsed.get("decisions", [])
+            if not isinstance(decisions, list):
+                raise ValueError("Gemini returned invalid decisions format.")
+            return decisions, model
+        except Exception as exc:
+            last_error = exc
+            continue
+    raise ValueError(f"All Gemini models unavailable ({last_error})")
 
 
 def _fallback_research_decisions(
@@ -215,13 +228,14 @@ def run_ai_research_cycle(
     max_per_stock = total_equity * MAX_AI_POSITION_WEIGHT
 
     effective_key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-    engine_label = "Gemini 2.5 Flash AI"
+    engine_label = "Gemini 3 Flash AI"
     raw_decisions: list[dict[str, Any]] = []
 
     if effective_key:
         try:
             prompt = _build_gemini_prompt(research_items, cash, total_equity, positions)
-            raw_decisions = _call_gemini(prompt, effective_key)
+            raw_decisions, used_model = _call_gemini(prompt, effective_key)
+            engine_label = f"Gemini AI ({used_model})"
         except Exception as exc:
             logger.warning("Gemini API call failed, using fallback researcher: %s", exc)
             engine_label = "Fallback Research Engine (Gemini unavailable)"
