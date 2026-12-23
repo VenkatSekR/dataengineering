@@ -122,6 +122,14 @@ start_tunnel() {
       if grep -qoE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$TUNNEL_LOG" 2>/dev/null; then
         break
       fi
+      if grep -qE "status 429|Tunnelstore request failed" "$TUNNEL_LOG" 2>/dev/null; then
+        echo "Error: Cloudflare Quick Tunnel is temporarily rate-limited (429)."
+        echo "Wait a few minutes before retrying './velox.sh tunnel', or use './velox.sh restart'"
+        echo "to reload Velox without restarting the tunnel (or use a permanent Named Tunnel / Tailscale)."
+        kill "$(cat "$TUNNEL_PID_FILE")" 2>/dev/null || true
+        rm -f "$TUNNEL_PID_FILE"
+        exit 1
+      fi
       sleep 0.5
     done
   fi
@@ -129,8 +137,20 @@ start_tunnel() {
   local cf_url
   cf_url="$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$TUNNEL_LOG" | head -n 1 || true)"
   if [[ -n "$cf_url" ]]; then
+    local reachable=0
+    for _ in {1..10}; do
+      if curl -4 -sf -o /dev/null --max-time 3 "$cf_url/api/health" 2>/dev/null; then
+        reachable=1
+        break
+      fi
+      sleep 1
+    done
     echo "Cloudflare HTTPS URL (Mac & iPhone anywhere):"
     echo "  $cf_url"
+    if [[ "$reachable" -eq 0 ]]; then
+      echo "  Warning: DNS did not propagate yet (or Cloudflare throttled this Quick Tunnel)."
+      echo "  If Safari shows 'server not reachable', wait 2-3 mins and run: ./velox.sh stop && ./velox.sh tunnel"
+    fi
   else
     echo "Tunnel starting — check logs at $TUNNEL_LOG"
   fi
