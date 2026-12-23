@@ -130,6 +130,27 @@ start_tunnel() {
   echo ""
 }
 
+stop_server() {
+  local stopped=0
+  if is_running "$SERVER_PID_FILE"; then
+    kill "$(cat "$SERVER_PID_FILE")" 2>/dev/null || true
+    rm -f "$SERVER_PID_FILE"
+    echo "Stopped Velox server."
+    stopped=1
+  fi
+  # Clean up any orphaned listener on $PORT if PID file was stale/missing
+  if command -v lsof >/dev/null 2>&1; then
+    local orphan_pids
+    orphan_pids="$(lsof -ti :"$PORT" 2>/dev/null || true)"
+    if [[ -n "$orphan_pids" ]]; then
+      echo "$orphan_pids" | xargs kill 2>/dev/null || true
+      stopped=1
+    fi
+  fi
+  sleep 0.4
+  return $stopped
+}
+
 stop_all() {
   local stopped=0
   if is_running "$TUNNEL_PID_FILE"; then
@@ -138,10 +159,7 @@ stop_all() {
     echo "Stopped Cloudflare Tunnel."
     stopped=1
   fi
-  if is_running "$SERVER_PID_FILE"; then
-    kill "$(cat "$SERVER_PID_FILE")" 2>/dev/null || true
-    rm -f "$SERVER_PID_FILE"
-    echo "Stopped Velox server."
+  if ! stop_server; then
     stopped=1
   fi
   if [[ "$stopped" -eq 0 ]]; then
@@ -176,8 +194,14 @@ case "${1:-}" in
     stop_all
     ;;
   restart)
-    stop_all
+    stop_server || true
     start_server
+    if is_running "$TUNNEL_PID_FILE"; then
+      cf_url="$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$TUNNEL_LOG" 2>/dev/null | head -n 1 || true)"
+      if [[ -n "$cf_url" ]]; then
+        echo "Cloudflare Tunnel kept alive: $cf_url"
+      fi
+    fi
     ;;
   status)
     show_status
