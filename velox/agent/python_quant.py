@@ -73,7 +73,7 @@ def _score_stock(
     if mom_5d > 1.0 and vol_ratio >= 1.15:
         score += 1
         reasons.append(f"Vol confirm ({vol_ratio}x)")
-    elif mom_5d > 2.0 and vol_ratio < 0.85:
+    elif mom_5d > 2.0 and vol_ratio < 0.70:
         score -= 1
         reasons.append(f"Low vol move ({vol_ratio}x)")
 
@@ -222,6 +222,14 @@ def run_python_quant_cycle(
         ):
             budget = min(deployable_cash, max_per_stock - current_value, total_equity * buy_alloc)
             qty = int(budget // price)
+            if (
+                qty == 0
+                and total_equity < 5000
+                and not existing_pos
+                and price <= deployable_cash
+                and price <= total_equity * 0.30
+            ):
+                qty = 1
             if qty >= 1:
                 order, snapshot = store.execute_trade(
                     ticker=sym,
@@ -263,7 +271,13 @@ def run_python_quant_cycle(
 
         if not any(d["ticker"] == sym for d in decisions):
             hold_note = (
-                f"[Daily loss limit ({daily_pnl_pct:+.2f}%)] " if daily_loss_halted else ""
+                f"[Daily loss limit ({daily_pnl_pct:+.2f}%)] "
+                if daily_loss_halted
+                else (
+                    f"[1 sh {curr}{price:.0f} > max position cap] "
+                    if sc >= min_buy_score and buys_this_cycle < max_buys_allowed and price > total_equity * 0.30
+                    else ""
+                )
             )
             decisions.append(
                 {

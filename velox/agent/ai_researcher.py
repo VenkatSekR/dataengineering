@@ -588,10 +588,10 @@ def run_ai_research_cycle(
                 thesis = (
                     f"[Trend filter · below 200SMA ({curr}{sma_200}) & 20EMA < 50EMA] {thesis}"
                 )
-            elif float(item.get("momentum_5d_pct") or 0.0) > 2.0 and vol_ratio < 0.85:
+            elif float(item.get("momentum_5d_pct") or 0.0) > 2.0 and vol_ratio < 0.70:
                 action = "HOLD"
                 thesis = (
-                    f"[Volume confirmation missing · breakout vol {vol_ratio}x < 0.85x] {thesis}"
+                    f"[Volume confirmation missing · paced vol {vol_ratio}x < 0.70x] {thesis}"
                 )
             elif confidence < min_conf:
                 action = "HOLD"
@@ -605,6 +605,15 @@ def run_ai_research_cycle(
                 remaining_cap = max(0.0, max_per_stock - current_val)
                 budget = min(deployable_cash, remaining_cap, total_equity * alloc_pct)
                 qty = int(budget // price)
+                # Micro-account fallback (e.g. $1,000): allow 1 minimum whole share if <=30% equity & affordable
+                if (
+                    qty == 0
+                    and total_equity < 5000
+                    and not existing_pos
+                    and price <= deployable_cash
+                    and price <= total_equity * 0.30
+                ):
+                    qty = 1
                 if qty >= 1:
                     try:
                         order, snapshot = store.execute_trade(
@@ -633,6 +642,9 @@ def run_ai_research_cycle(
                         qty = 0
                 else:
                     action = "HOLD"
+                    thesis = (
+                        f"[Whole-share cap · 1 sh {curr}{price:.2f} > max budget {curr}{budget:.2f}] {thesis}"
+                    )
 
         else:
             action = "HOLD"

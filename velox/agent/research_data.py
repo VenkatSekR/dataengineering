@@ -4,8 +4,9 @@ import logging
 import math
 import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -224,9 +225,38 @@ class ResearchCollector:
             else 0.0
         )
 
-        avg_vol_20 = float(volumes.tail(20).mean()) if len(volumes) >= 20 else float(volumes.mean())
-        last_vol = float(volumes.iloc[-1]) if len(volumes) > 0 else 0.0
-        volume_ratio = round(last_vol / avg_vol_20, 2) if avg_vol_20 > 0 else 1.0
+        # Volume Confirmation: pace-adjust intraday partial bars against completed 20D avg volume
+        mkt_status = str(quote.get("market_status") or "CLOSED")
+        if len(volumes) >= 2:
+            prior_vols = volumes.iloc[:-1]
+            avg_vol_20 = float(prior_vols.tail(20).mean()) if len(prior_vols) >= 1 else float(volumes.mean())
+            raw_last_vol = float(volumes.iloc[-1])
+            prev_full_vol = float(volumes.iloc[-2])
+
+            if mkt_status == "PRE_MARKET":
+                effective_vol = prev_full_vol
+            elif mkt_status == "OPEN":
+                if mkt == "US":
+                    now_local = datetime.now(ZoneInfo("America/New_York"))
+                    open_mins = 9 * 60 + 30
+                    total_session_mins = 390.0
+                else:
+                    now_local = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+                    open_mins = 9 * 60 + 15
+                    total_session_mins = 375.0
+                elapsed_mins = (now_local.hour * 60 + now_local.minute) - open_mins
+                if elapsed_mins >= 20 and raw_last_vol > 0:
+                    pace_mult = min(8.0, total_session_mins / float(elapsed_mins))
+                    effective_vol = raw_last_vol * pace_mult
+                else:
+                    effective_vol = prev_full_vol
+            else:
+                effective_vol = raw_last_vol if raw_last_vol > 0 else prev_full_vol
+        else:
+            avg_vol_20 = float(volumes.mean())
+            effective_vol = float(volumes.iloc[-1]) if len(volumes) > 0 else 0.0
+
+        volume_ratio = round(effective_vol / avg_vol_20, 2) if avg_vol_20 > 0 else 1.0
         avg_daily_turnover = round(avg_vol_20 * price, 2)
         # Liquidity filter: >= ₹5 Cr/day in IN or >= $25M/day in US (best-effort if Yahoo reports 0 volume)
         min_turnover = 25_000_000.0 if mkt == "US" else 50_000_000.0
