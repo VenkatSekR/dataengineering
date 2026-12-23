@@ -3,7 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -28,13 +32,72 @@ from .risk_rules import (
 
 logger = logging.getLogger("velox.agent.ai")
 
+# Weighted rotation spreads traffic across 500-RPD Flash-Lite models and 20-RPD Flash models
 GEMINI_MODELS = (
-    "gemini-3-flash-preview",
     "gemini-3.1-flash-lite",
-    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
     "gemini-flash-lite-latest",
 )
 MIN_PROFIT_EXIT_PCT = 1.5  # Avoid micro-scalps after brokerage/STT/DP friction
+
+_ROUTER_LOCK = threading.Lock()
+_ROUTER_INDEX = 0
+_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def _seconds_until_pt_midnight() -> float:
+    pt_now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    next_midnight = (pt_now + timedelta(days=1)).replace(
+        hour=0, minute=2, second=0, microsecond=0
+    )
+    return max(300.0, (next_midnight - pt_now).total_seconds())
+
+
+def _ordered_candidate_models() -> list[str]:
+    """Return healthy models starting from round-robin cursor, excluding cooled-down models."""
+    now = time.time()
+    with _ROUTER_LOCK:
+        global _ROUTER_INDEX
+        start = _ROUTER_INDEX
+        _ROUTER_INDEX = (_ROUTER_INDEX + 1) % len(GEMINI_MODELS)
+        rotated = list(GEMINI_MODELS[start:]) + list(GEMINI_MODELS[:start])
+        seen: set[str] = set()
+        healthy: list[str] = []
+        cooled: list[str] = []
+        for m in rotated:
+            if m in seen:
+                continue
+            seen.add(m)
+            if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) > now:
+                cooled.append(m)
+            else:
+                healthy.append(m)
+        return healthy if healthy else cooled
+
+
+def _mark_model_cooldown(model: str, status_code: int, body_text: str = "") -> None:
+    low = body_text.lower()
+    if status_code in (400, 404):
+        secs = 86400.0
+    elif status_code == 429:
+        if any(k in low for k in ("perday", "per_day", "requestsperday", "daily")):
+            secs = _seconds_until_pt_midnight()
+        else:
+            secs = 75.0
+    else:
+        secs = 120.0
+    with _ROUTER_LOCK:
+        _MODEL_COOLDOWN_UNTIL[model] = time.time() + secs
 
 
 def _build_gemini_prompt(
@@ -147,7 +210,7 @@ def _build_gemini_prompt(
 
 def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
     last_error: Exception | None = None
-    for model in GEMINI_MODELS:
+    for model in _ordered_candidate_models():
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
             resp = requests.post(
@@ -162,7 +225,8 @@ def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
                 },
                 timeout=18,
             )
-            if resp.status_code in (404, 429, 503):
+            if resp.status_code in (400, 404, 429, 503):
+                _mark_model_cooldown(model, resp.status_code, resp.text or "")
                 last_error = ValueError(f"{model} returned HTTP {resp.status_code}")
                 continue
             resp.raise_for_status()
