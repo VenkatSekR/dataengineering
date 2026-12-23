@@ -298,6 +298,34 @@ class MarketDataService:
                     except Exception:
                         pass
 
+                if market == "US" and clock.get("price_source") == "EXTENDED_HOURS":
+                    try:
+                        ext_hist = ticker.history(
+                            period="2d", interval="1m", auto_adjust=False, prepost=True
+                        )
+                        if ext_hist is not None and not ext_hist.empty:
+                            ext_close_series = ext_hist["Close"].dropna()
+                            if not ext_close_series.empty:
+                                ext_price = _safe_float(ext_close_series.iloc[-1])
+                                if ext_price > 0:
+                                    # Keep latest regular close as reference for pre/after-hours % change
+                                    if live_price > 0:
+                                        prev_close = live_price
+                                    live_price = ext_price
+                                    try:
+                                        as_of_date = ext_close_series.index[-1].strftime("%Y-%m-%d")
+                                    except Exception:
+                                        pass
+                                    today_bars = ext_hist[ext_hist.index.date == ext_close_series.index[-1].date()]
+                                    if not today_bars.empty:
+                                        day_high = _safe_float(today_bars["High"].max(), ext_price)
+                                        day_low = _safe_float(today_bars["Low"].min(), ext_price)
+                                        ext_vol = _safe_int(today_bars["Volume"].sum())
+                                        if ext_vol > 0:
+                                            volume = ext_vol
+                    except Exception as exc:
+                        logger.debug("Extended-hours quote lookup skipped for %s: %s", candidate, exc)
+
                 need_daily_hist = (not market_open) or live_price <= 0 or prev_close <= 0
                 hist = (
                     ticker.history(period="5d", interval="1d", auto_adjust=False)
