@@ -471,6 +471,26 @@ export default function ArenaView({
                       )}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Next Execution</span>
+                    <span className="font-mono text-[11px] text-slate-700 text-right">
+                      {!autopilot.enabled ? (
+                        <span className="text-slate-400">Paused (Autopilot OFF)</span>
+                      ) : autopilot.next_run_at ? (
+                        (() => {
+                          const ts = formatTimestampDual(autopilot.next_run_at, market);
+                          return (
+                            <>
+                              <div className="font-medium text-emerald-700">{ts.primary}</div>
+                              {ts.ist && <div className="text-[10px] text-sky-700">{ts.ist}</div>}
+                            </>
+                          );
+                        })()
+                      ) : (
+                        'Scheduling…'
+                      )}
+                    </span>
+                  </div>
                 </div>
 
                 {keyOpen && (

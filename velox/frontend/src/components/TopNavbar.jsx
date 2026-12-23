@@ -76,6 +76,7 @@ const DEFAULT_US_CATALOG = [
   { symbol: 'PLTR', short: 'PLTR', name: 'Palantir Technologies' },
   { symbol: 'SPY', short: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
   { symbol: 'QQQ', short: 'QQQ', name: 'Invesco QQQ Trust' },
+  { symbol: 'SFTBY', short: 'SFTBY', name: 'SoftBank Group Corp (ADR)' },
 ];
 
 function marketClockLabel(market, clock) {

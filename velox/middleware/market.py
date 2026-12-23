@@ -115,6 +115,39 @@ def get_market_clock(market: str = "IN", now: datetime | None = None) -> dict[st
     return get_us_market_clock(now) if normalize_market(market) == "US" else get_nse_market_clock(now)
 
 
+def get_next_market_open(market: str = "IN", after_dt: datetime | None = None) -> datetime:
+    """Return the next DateTime (UTC-aware) when the specified market opens."""
+    base = (after_dt or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    mkt = normalize_market(market)
+
+    if mkt == "IN":
+        cur_ist = base.astimezone(IST)
+        for day_offset in range(0, 8):
+            cand_day = cur_ist + timedelta(days=day_offset)
+            if cand_day.weekday() >= 5:
+                continue
+            open_ist = cand_day.replace(hour=9, minute=15, second=0, microsecond=0)
+            if open_ist > cur_ist:
+                return open_ist
+        return cur_ist + timedelta(days=1)
+
+    cur_et = base.astimezone(US_ET)
+    wd = cur_et.weekday()
+    mins = cur_et.hour * 60 + cur_et.minute
+    if wd in (0, 1, 2, 3) and 20 * 60 <= mins < 21 * 60:
+        return cur_et.replace(hour=21, minute=0, second=0, microsecond=0)
+    # Otherwise jump forward to upcoming Sunday 21:00 ET
+    days_to_sun = (6 - wd) % 7
+    if wd == 6 and mins >= 21 * 60:
+        return cur_et
+    next_sun = (cur_et + timedelta(days=days_to_sun)).replace(
+        hour=21, minute=0, second=0, microsecond=0
+    )
+    if next_sun <= cur_et:
+        next_sun += timedelta(days=7)
+    return next_sun
+
+
 PRESET_STOCKS = [
     {"symbol": "RELIANCE.NS", "short": "RELIANCE", "name": "Reliance Industries Ltd"},
     {"symbol": "TCS.NS", "short": "TCS", "name": "Tata Consultancy Services Ltd"},
@@ -181,6 +214,7 @@ POPULAR_US_UNIVERSE = US_PRESET_STOCKS + [
     {"symbol": "ARM", "short": "ARM", "name": "Arm Holdings plc"},
     {"symbol": "INTC", "short": "INTC", "name": "Intel Corporation"},
     {"symbol": "BRK-B", "short": "BRK-B", "name": "Berkshire Hathaway Inc."},
+    {"symbol": "SFTBY", "short": "SFTBY", "name": "SoftBank Group Corp (ADR)"},
 ]
 
 SYMBOL_NAME_MAP = {
@@ -199,7 +233,10 @@ TIMEFRAME_CONFIG: dict[str, tuple[str, str]] = {
     "1Y": ("1y", "1d"),
 }
 
-US_EXCHANGE_CODES = {"NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS", "NAS", "NYS"}
+US_EXCHANGE_CODES = {
+    "NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS", "NAS", "NYS",
+    "PNK", "OTC", "OQB", "OQX", "OBB",
+}
 
 
 def normalize_symbol(raw_symbol: str, market: str = "IN") -> str:

@@ -14,6 +14,7 @@ from middleware.api_bridge import enrich_portfolio
 from middleware.market import (
     MarketDataService,
     get_market_clock,
+    get_next_market_open,
     normalize_market,
     normalize_symbol,
 )
@@ -33,6 +34,18 @@ AGENT_DIR = Path(__file__).resolve().parent
 
 def _now_ist_iso() -> str:
     return datetime.now(IST).isoformat(timespec="seconds")
+
+
+def _parse_iso_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=IST)
+        return dt
+    except ValueError:
+        return None
 
 
 class ArenaManager:
@@ -73,7 +86,8 @@ class ArenaManager:
         )
         self._config = self._load_config()
         self._logs: list[dict[str, Any]] = self._load_logs()
-        self._last_autopilot_ts: float = 0.0
+        last_dt = _parse_iso_dt(self._config.get("last_run_at"))
+        self._last_autopilot_ts: float = last_dt.timestamp() if last_dt else 0.0
         self._scheduler_stop = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
 
@@ -312,19 +326,43 @@ class ArenaManager:
             cfg = dict(self._config)
             logs = list(self._logs[:60])
 
+        enabled = bool(cfg.get("autopilot_enabled", True))
+        interval_minutes = int(cfg.get("interval_minutes", 30))
+        clock = get_market_clock(self.market)
+        next_run_at = self._compute_next_run_at(enabled, interval_minutes, cfg.get("last_run_at"))
+
         return {
             "market": self.market,
-            "market_clock": get_market_clock(self.market),
+            "market_clock": clock,
             "leaderboard": leaderboard,
             "competitors": {c["id"]: c["portfolio"] for c in competitors},
             "logs": logs,
             "autopilot": {
-                "enabled": bool(cfg.get("autopilot_enabled", True)),
-                "interval_minutes": int(cfg.get("interval_minutes", 30)),
+                "enabled": enabled,
+                "interval_minutes": interval_minutes,
                 "last_run_at": cfg.get("last_run_at"),
+                "next_run_at": next_run_at,
                 "last_ai_engine": cfg.get("last_ai_engine"),
                 "last_python_engine": cfg.get("last_python_engine"),
             },
             "gemini_configured": bool(self._effective_gemini_key()),
             "watchlist": list(cfg.get("watchlist") or self._default_watchlist),
         }
+
+    def _compute_next_run_at(
+        self, enabled: bool, interval_minutes: int, last_run_at: str | None
+    ) -> str | None:
+        if not enabled:
+            return None
+        now_ist = datetime.now(IST)
+        last_dt = _parse_iso_dt(last_run_at)
+        if last_dt is not None:
+            candidate = last_dt.astimezone(IST) + timedelta(minutes=max(5, interval_minutes))
+            if candidate < now_ist:
+                candidate = now_ist + timedelta(seconds=60)
+        else:
+            candidate = now_ist + timedelta(seconds=60)
+
+        if not get_market_clock(self.market, candidate)["market_open"]:
+            candidate = get_next_market_open(self.market, candidate).astimezone(IST)
+        return candidate.isoformat(timespec="seconds")
