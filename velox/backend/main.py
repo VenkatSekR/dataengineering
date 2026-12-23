@@ -16,6 +16,7 @@ VELOX_ROOT = Path(__file__).resolve().parent.parent
 if str(VELOX_ROOT) not in sys.path:
     sys.path.insert(0, str(VELOX_ROOT))
 
+from agent import ArenaManager  # noqa: E402
 from backend.auth import AUTH_COOKIE_NAME, SESSION_TTL_SECONDS, AuthManager  # noqa: E402
 from backend.portfolio import DEFAULT_STARTING_BALANCE, PortfolioStore  # noqa: E402
 from middleware import (  # noqa: E402
@@ -32,6 +33,7 @@ logger = logging.getLogger("velox")
 auth_manager = AuthManager()
 market_service = MarketDataService()
 portfolio_store = PortfolioStore()
+arena_manager = ArenaManager(portfolio_store, market_service)
 
 
 @asynccontextmanager
@@ -40,7 +42,9 @@ async def lifespan(_: FastAPI):
     if pin_hint:
         logger.warning("Velox PIN initialized in backend/auth_config.json: %s", pin_hint)
     threading.Thread(target=market_service.warm_presets, daemon=True).start()
+    arena_manager.start_autopilot_scheduler()
     yield
+    arena_manager.stop_autopilot_scheduler()
 
 
 app = FastAPI(title="Velox Paper Trading API", version="1.0.0", lifespan=lifespan)
@@ -221,11 +225,67 @@ def execute_trade(payload: TradeRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class ArenaRunRequest(BaseModel):
+    competitor: Literal["all", "ai", "python"] = "all"
+
+
+class ArenaAutopilotRequest(BaseModel):
+    enabled: bool
+    interval_minutes: int | None = Field(default=None, ge=5, le=240)
+
+
+class ArenaResetRequest(BaseModel):
+    target: Literal["ai", "python", "bots", "all"] = "bots"
+    starting_balance: float = Field(default=DEFAULT_STARTING_BALANCE, gt=0, le=1_000_000_000)
+
+
+class ArenaConfigRequest(BaseModel):
+    gemini_api_key: str | None = Field(default=None, max_length=256)
+    watchlist: list[str] | None = None
+
+
 @app.post("/api/portfolio/reset")
 def reset_portfolio(payload: ResetRequest):
     try:
         snapshot = portfolio_store.reset(payload.starting_balance)
         return {"portfolio": enrich_portfolio(snapshot, market_service)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/arena")
+def get_arena():
+    return arena_manager.get_arena_state()
+
+
+@app.post("/api/arena/run")
+def run_arena(payload: ArenaRunRequest):
+    try:
+        return arena_manager.run_cycle(payload.competitor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/arena/autopilot")
+def toggle_arena_autopilot(payload: ArenaAutopilotRequest):
+    return arena_manager.set_autopilot(payload.enabled, payload.interval_minutes)
+
+
+@app.post("/api/arena/reset")
+def reset_arena(payload: ArenaResetRequest):
+    try:
+        return arena_manager.reset_arena(payload.target, payload.starting_balance)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/arena/config")
+def update_arena_config(payload: ArenaConfigRequest):
+    try:
+        return arena_manager.update_config(
+            gemini_api_key=payload.gemini_api_key,
+            watchlist=payload.watchlist,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

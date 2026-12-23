@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
+import ArenaView from './components/ArenaView';
 import HoldingsTabs from './components/HoldingsTabs';
 import LockScreen from './components/LockScreen';
 import PortfolioView from './components/PortfolioView';
@@ -54,9 +55,11 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
 
-  const [activePage, setActivePage] = useState('terminal'); // 'terminal' | 'portfolio'
+  const [activePage, setActivePage] = useState('terminal'); // 'terminal' | 'portfolio' | 'arena'
   const [activeSymbol, setActiveSymbol] = useState('RELIANCE.NS');
   const [timeframe, setTimeframe] = useState('1M');
+
+  const [arena, setArena] = useState(null);
 
   const [presets, setPresets] = useState(DEFAULT_PRESETS);
   const [portfolio, setPortfolio] = useState({
@@ -373,6 +376,118 @@ export default function App() {
     [activeQuote, portfolio, pushToast]
   );
 
+  const fetchArena = useCallback(async () => {
+    if (!authenticated) return;
+    try {
+      const res = await fetch('/api/arena', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (res.ok) {
+        setArena(await res.json());
+      }
+    } catch {
+      // silent
+    }
+  }, [authenticated]);
+
+  const handleRunArenaCycle = useCallback(
+    async (competitor = 'all') => {
+      try {
+        const res = await fetch('/api/arena/run', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ competitor }),
+        });
+        if (res.status === 401) {
+          setAuthenticated(false);
+          return false;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          pushToast('error', 'Arena Run Failed', data.detail || 'Could not complete research cycle.');
+          return false;
+        }
+        setArena(data);
+        pushToast(
+          'success',
+          'Research Cycle Complete',
+          competitor === 'all'
+            ? 'AI Agent & Python Quant evaluated NSE watchlist.'
+            : `${competitor.toUpperCase()} cycle completed.`
+        );
+        return true;
+      } catch {
+        pushToast('error', 'Network Error', 'Could not reach Velox Arena backend.');
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const handleToggleAutopilot = useCallback(
+    async (enabled) => {
+      try {
+        const res = await fetch('/api/arena/autopilot', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled }),
+        });
+        if (res.ok) {
+          setArena(await res.json());
+          pushToast('success', 'Autopilot Updated', enabled ? 'Enabled during NSE hours.' : 'Paused.');
+        }
+      } catch {
+        pushToast('error', 'Network Error', 'Failed to update autopilot.');
+      }
+    },
+    [pushToast]
+  );
+
+  const handleResetBots = useCallback(async () => {
+    try {
+      const res = await fetch('/api/arena/reset', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: 'bots', starting_balance: 100000 }),
+      });
+      if (res.ok) {
+        setArena(await res.json());
+        pushToast('success', 'Bots Reset', 'AI Agent & Python Quant reset to ₹1,00,000.');
+      }
+    } catch {
+      pushToast('error', 'Network Error', 'Could not reset bots.');
+    }
+  }, [pushToast]);
+
+  const handleSaveGeminiKey = useCallback(
+    async (geminiApiKey) => {
+      try {
+        const res = await fetch('/api/arena/config', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ gemini_api_key: geminiApiKey }),
+        });
+        if (res.ok) {
+          setArena(await res.json());
+          pushToast(
+            'success',
+            'Gemini Config Saved',
+            geminiApiKey ? 'Gemini 2.5 Flash enabled.' : 'Cleared custom key.'
+          );
+        }
+      } catch {
+        pushToast('error', 'Network Error', 'Could not save Gemini key.');
+      }
+    },
+    [pushToast]
+  );
+
   const handleResetAccount = useCallback(
     async (startingBalance) => {
       try {
@@ -428,7 +543,17 @@ export default function App() {
           lastSyncedAt={lastSyncedAt}
         />
 
-        {activePage === 'portfolio' ? (
+        {activePage === 'arena' ? (
+          <ArenaView
+            arena={arena}
+            onRefreshArena={fetchArena}
+            onRunCycle={handleRunArenaCycle}
+            onToggleAutopilot={handleToggleAutopilot}
+            onResetBots={handleResetBots}
+            onSaveGeminiKey={handleSaveGeminiKey}
+            onSelectStockInTerminal={handleSelectSymbol}
+          />
+        ) : activePage === 'portfolio' ? (
           <PortfolioView
             portfolio={portfolio}
             onSelectStockInTerminal={handleSelectSymbol}

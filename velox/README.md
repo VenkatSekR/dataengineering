@@ -24,8 +24,9 @@ velox/
 │       └── components/
 │           ├── MotionPrimitives.jsx  # Magnetic, tilt, squash, glide, hold-to-confirm, morph
 │           ├── LockScreen.jsx        # PIN unlock screen
-│           ├── TopNavbar.jsx         # Terminal/Portfolio switcher, expanding search, glide pills
+│           ├── TopNavbar.jsx         # Terminal/Portfolio/Arena switcher, search expand, glide pills
 │           ├── PortfolioView.jsx     # Full simulation equity curve, allocation, scorecard & CSV export
+│           ├── ArenaView.jsx         # 3-way Human vs AI Agent vs Python Quant leaderboard & feed
 │           ├── TradingChart.jsx      # Lightweight Charts + Avg Buy line + skeleton handoff
 │           ├── TradePanel.jsx        # Buy/Sell ticket with live/closing price validation
 │           ├── HoldingsTabs.jsx      # Active Holdings & Order History tables
@@ -36,6 +37,13 @@ velox/
 │   ├── __init__.py
 │   ├── market.py             # yfinance adapter, 20s TTLCache, NSE IST clock (09:15–15:30)
 │   └── api_bridge.py         # Session auth guard, scoped CORS, security & timing headers
+│
+├── agent/                    # 3-Way Trading Arena (AI Research + Python Quant + Autopilot)
+│   ├── __init__.py
+│   ├── research_data.py      # Technicals (SMA/RSI/Mom/Vol), fundamentals & news via yfinance
+│   ├── python_quant.py       # Deterministic SMA 20/50 + RSI-14 + stop-loss/take-profit engine
+│   ├── ai_researcher.py      # Gemini 2.5 Flash researcher (with clean fallback engine)
+│   └── arena_manager.py      # Separate ₹1L accounts, leaderboard & NSE-hours autopilot loop
 │
 └── backend/                  # FastAPI Server & Local Storage
     ├── __init__.py
@@ -65,9 +73,9 @@ From inside `velox/`:
 ./velox.sh stop
 ```
 
-### Custom PIN
-Set `VELOX_PIN` before starting if you want your own custom PIN instead of the auto-generated one:
+### Custom PIN & Gemini AI Key
+Set `VELOX_PIN` or `GEMINI_API_KEY` before starting (or enter your Gemini key inside the **Arena** UI):
 
 ```bash
-VELOX_PIN=246810 ./velox.sh start
+VELOX_PIN=246810 GEMINI_API_KEY=your_key ./velox.sh start
 ```

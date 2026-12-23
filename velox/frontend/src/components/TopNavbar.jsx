@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bot,
   CandlestickChart,
   ChevronDown,
   Lock,
@@ -28,6 +29,11 @@ const PAGE_OPTIONS = [
     value: 'portfolio',
     label: 'Portfolio',
     icon: <PieChart className="h-3.5 w-3.5" />,
+  },
+  {
+    value: 'arena',
+    label: 'Arena',
+    icon: <Bot className="h-3.5 w-3.5" />,
   },
 ];
 

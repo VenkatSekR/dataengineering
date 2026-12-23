@@ -1,0 +1,652 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-charts';
+import {
+  Bot,
+  Cpu,
+  KeyRound,
+  Play,
+  Sparkles,
+  Trophy,
+  User,
+} from 'lucide-react';
+import AnimatedNumber from './AnimatedNumber';
+import {
+  HoldToConfirmButton,
+  MagneticButton,
+  ProgressMorphButton,
+  SquashSegmentedControl,
+  VelocityTiltCard,
+} from './MotionPrimitives';
+import {
+  formatINR,
+  formatPercent,
+  formatTimestampIST,
+  shortTicker,
+} from '../utils/formatters';
+
+const LOG_FILTERS = [
+  { value: 'all', label: 'All Activity' },
+  { value: 'ai', label: 'AI Agent' },
+  { value: 'python', label: 'Python Quant' },
+];
+
+const COMPETITOR_META = {
+  human: {
+    icon: <User className="h-4 w-4 text-emerald-600" />,
+    pillBg: 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25',
+    lineColor: '#059669',
+  },
+  ai: {
+    icon: <Sparkles className="h-4 w-4 text-indigo-600" />,
+    pillBg: 'bg-indigo-500/12 text-indigo-700 border-indigo-500/25',
+    lineColor: '#4F46E5',
+  },
+  python: {
+    icon: <Cpu className="h-4 w-4 text-amber-600" />,
+    pillBg: 'bg-amber-500/12 text-amber-700 border-amber-500/25',
+    lineColor: '#D97706',
+  },
+};
+
+export default function ArenaView({
+  arena,
+  onRefreshArena,
+  onRunCycle,
+  onToggleAutopilot,
+  onResetBots,
+  onSaveGeminiKey,
+  onSelectStockInTerminal,
+}) {
+  const chartContainerRef = useRef(null);
+  const chartRef = useRef(null);
+  const seriesRefs = useRef({ human: null, ai: null, python: null });
+  const baselineRef = useRef(null);
+
+  const [runStatus, setRunStatus] = useState('idle'); // 'idle' | 'loading' | 'success'
+  const [logFilter, setLogFilter] = useState('all');
+  const [keyOpen, setKeyOpen] = useState(false);
+  const [keyInput, setKeyInput] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
+
+  const leaderboard = arena?.leaderboard || [];
+  const competitors = arena?.competitors || {};
+  const logs = arena?.logs || [];
+  const autopilot = arena?.autopilot || { enabled: true, interval_minutes: 30 };
+  const geminiConfigured = Boolean(arena?.gemini_configured);
+  const marketOpen = Boolean(arena?.market_clock?.market_open);
+
+  useEffect(() => {
+    onRefreshArena?.();
+  }, [onRefreshArena]);
+
+  // Overlaid 3-way Equity Curve Chart
+  useEffect(() => {
+    const container = chartContainerRef.current;
+    if (!container) return;
+
+    const chart = createChart(container, {
+      width: container.clientWidth,
+      height: container.clientHeight || 280,
+      layout: {
+        background: { type: ColorType.Solid, color: 'transparent' },
+        textColor: '#64748B',
+        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif',
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: 'rgba(15, 23, 42, 0.045)' },
+        horzLines: { color: 'rgba(15, 23, 42, 0.045)' },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          color: 'rgba(15, 23, 42, 0.2)',
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: '#0F172A',
+        },
+        horzLine: {
+          color: 'rgba(15, 23, 42, 0.2)',
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: '#0F172A',
+        },
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        axisPressedMouseMove: true,
+        mouseWheel: true,
+        pinch: true,
+      },
+      rightPriceScale: {
+        borderColor: 'rgba(15, 23, 42, 0.08)',
+        scaleMargins: { top: 0.14, bottom: 0.14 },
+      },
+      timeScale: {
+        borderColor: 'rgba(15, 23, 42, 0.08)',
+        timeVisible: true,
+        secondsVisible: true,
+        rightOffset: 4,
+      },
+      localization: {
+        priceFormatter: (price) =>
+          `₹${Number(price).toLocaleString('en-IN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`,
+      },
+    });
+
+    seriesRefs.current.human = chart.addLineSeries({
+      color: COMPETITOR_META.human.lineColor,
+      lineWidth: 2,
+      title: 'You',
+    });
+    seriesRefs.current.ai = chart.addLineSeries({
+      color: COMPETITOR_META.ai.lineColor,
+      lineWidth: 2,
+      title: 'AI Agent',
+    });
+    seriesRefs.current.python = chart.addLineSeries({
+      color: COMPETITOR_META.python.lineColor,
+      lineWidth: 2,
+      title: 'Python Quant',
+    });
+
+    chartRef.current = chart;
+
+    const observer = new ResizeObserver((entries) => {
+      if (!entries.length || !chartRef.current) return;
+      const { width, height } = entries[0].contentRect;
+      if (width > 0 && height > 0) {
+        chartRef.current.applyOptions({ width, height });
+      }
+    });
+    observer.observe(container);
+
+    return () => {
+      observer.disconnect();
+      chart.remove();
+      chartRef.current = null;
+      seriesRefs.current = { human: null, ai: null, python: null };
+      baselineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    ['human', 'ai', 'python'].forEach((id) => {
+      const series = seriesRefs.current[id];
+      const curve = competitors?.[id]?.simulation?.equity_curve || [];
+      if (series && curve.length > 0) {
+        series.setData(curve);
+      }
+    });
+
+    if (baselineRef.current && seriesRefs.current.human) {
+      try {
+        seriesRefs.current.human.removePriceLine(baselineRef.current);
+      } catch {
+        // ignore
+      }
+      baselineRef.current = null;
+    }
+
+    const startCap = Number(competitors?.human?.starting_balance ?? 100000);
+    if (seriesRefs.current.human && startCap > 0) {
+      baselineRef.current = seriesRefs.current.human.createPriceLine({
+        price: startCap,
+        color: '#94A3B8',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: 'Start ₹1L',
+      });
+    }
+
+    chart.timeScale().fitContent();
+  }, [competitors]);
+
+  const handleRunBoth = async () => {
+    if (runStatus === 'loading') return;
+    setRunStatus('loading');
+    try {
+      const ok = await onRunCycle('all');
+      if (ok) {
+        setRunStatus('success');
+        setTimeout(() => setRunStatus('idle'), 1100);
+      } else {
+        setRunStatus('idle');
+      }
+    } catch {
+      setRunStatus('idle');
+    }
+  };
+
+  const handleSaveKey = async (e) => {
+    e.preventDefault();
+    if (savingKey) return;
+    setSavingKey(true);
+    try {
+      await onSaveGeminiKey(keyInput.trim());
+      setKeyInput('');
+      setKeyOpen(false);
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const filteredLogs = useMemo(() => {
+    if (logFilter === 'all') return logs;
+    return logs.filter((entry) => entry.competitor === logFilter);
+  }, [logs, logFilter]);
+
+  return (
+    <div className="flex flex-col gap-3.5 sm:gap-4">
+      {/* 1. 3-Way Leaderboard */}
+      <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {leaderboard.map((row) => {
+          const meta = COMPETITOR_META[row.id] || COMPETITOR_META.human;
+          const isPositive = row.total_return >= 0;
+          return (
+            <VelocityTiltCard key={row.id} maxTilt={3.5}>
+              <div className="glass-panel rounded-2xl p-4 sm:p-5 h-full">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className={`flex h-9 w-9 items-center justify-center rounded-xl border ${meta.pillBg}`}>
+                      {meta.icon}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-semibold text-slate-900">{row.name}</h2>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/[0.06] px-2 py-0.5 text-[10px] font-mono font-semibold text-slate-700">
+                          {row.rank === 1 && <Trophy className="h-2.5 w-2.5 text-amber-500" />}
+                          #{row.rank}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                        {row.subtitle}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3.5 flex items-baseline justify-between">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                      Total Equity
+                    </div>
+                    <div className="text-xl font-semibold tracking-tight text-slate-900">
+                      <AnimatedNumber value={row.total_equity} />
+                    </div>
+                  </div>
+                  <div
+                    className={`text-right text-xs font-semibold tabular-nums ${
+                      isPositive ? 'text-emerald-600' : 'text-rose-600'
+                    }`}
+                  >
+                    <div>{formatINR(row.total_return, { signed: true })}</div>
+                    <div className="font-mono text-[11px]">
+                      ({formatPercent(row.total_return_pct)})
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-900/[0.06] pt-2.5 text-[11px]">
+                  <div>
+                    <div className="text-slate-400">Cash</div>
+                    <div className="font-mono font-medium text-slate-700 tabular-nums">
+                      {formatINR(row.cash_balance, { decimals: 0 })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Positions</div>
+                    <div className="font-mono font-medium text-slate-700 tabular-nums">
+                      {row.open_positions} open
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-slate-400">Trades</div>
+                    <div className="font-mono font-medium text-slate-700 tabular-nums">
+                      {row.total_orders}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </VelocityTiltCard>
+          );
+        })}
+      </section>
+
+      {/* 2. Arena Controls + 3-Way Equity Curve */}
+      <section className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-12">
+        <div className="glass-panel rounded-2xl p-4 sm:p-5 lg:col-span-8 flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-900/[0.07]">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                3-Way Simulation Performance
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Human vs. AI Research Agent vs. Python Quant (same NSE market feed)
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] font-medium">
+              <span className="inline-flex items-center gap-1.5 text-emerald-700">
+                <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                You
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-indigo-700">
+                <span className="h-2 w-2 rounded-full bg-indigo-600" />
+                AI Agent
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-amber-700">
+                <span className="h-2 w-2 rounded-full bg-amber-600" />
+                Python Quant
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-3 h-[260px] sm:h-[300px] w-full">
+            <div ref={chartContainerRef} className="h-full w-full" />
+          </div>
+        </div>
+
+        {/* Control Deck */}
+        <div className="glass-panel rounded-2xl p-4 sm:p-5 lg:col-span-4 flex flex-col justify-between gap-4">
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-900/[0.07]">
+              <div className="flex items-center gap-2">
+                <Bot className="h-4 w-4 text-indigo-600" />
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Autopilot &amp; Brain</h2>
+                  <p className="text-[11px] text-slate-500">
+                    Runs every {autopilot.interval_minutes}m during NSE hours
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onToggleAutopilot(!autopilot.enabled)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold border spring-transition ${
+                  autopilot.enabled
+                    ? 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30'
+                    : 'bg-slate-900/[0.05] text-slate-500 border-slate-900/[0.08]'
+                }`}
+              >
+                {autopilot.enabled ? 'Autopilot ON' : 'Autopilot OFF'}
+              </button>
+            </div>
+
+            <div className="glass-subpanel rounded-xl p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">NSE Session</span>
+                <span className={`font-medium ${marketOpen ? 'text-emerald-600' : 'text-slate-700'}`}>
+                  {marketOpen ? 'OPEN (Live Autopilot Active)' : 'CLOSED (Manual Run Available)'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">AI Brain</span>
+                <button
+                  type="button"
+                  onClick={() => setKeyOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline"
+                >
+                  <KeyRound className="h-3 w-3" />
+                  <span>{geminiConfigured ? 'Gemini 2.5 Flash ✓' : 'Fallback (Add Key)'}</span>
+                </button>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Last Cycle</span>
+                <span className="font-mono text-[11px] text-slate-700">
+                  {autopilot.last_run_at ? formatTimestampIST(autopilot.last_run_at) : 'Not run yet'}
+                </span>
+              </div>
+            </div>
+
+            {keyOpen && (
+              <form
+                onSubmit={handleSaveKey}
+                className="glass-subpanel animate-menu-pop origin-top rounded-xl p-3 space-y-2"
+              >
+                <label className="block text-[11px] font-medium text-slate-700">
+                  Gemini API Key (saved locally, gitignored)
+                </label>
+                <input
+                  type="password"
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder="AIza..."
+                  className="glass-input w-full rounded-lg px-3 py-2 text-base sm:text-xs font-mono text-slate-900"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setKeyOpen(false)}
+                    className="glass-pill rounded-lg px-2.5 py-1 text-xs text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingKey}
+                    className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    {savingKey ? 'Saving…' : 'Save Key'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          <div className="space-y-2.5 pt-2 border-t border-slate-900/[0.07]">
+            <ProgressMorphButton
+              type="button"
+              onClick={handleRunBoth}
+              status={runStatus}
+              tone="emerald"
+              idleLabel={
+                <span className="inline-flex items-center gap-1.5">
+                  <Play className="h-3.5 w-3.5" />
+                  Run AI + Python Research Now
+                </span>
+              }
+              loadingLabel="Researching NSE & Trading…"
+              successLabel="Cycle Complete"
+            />
+
+            <div className="grid grid-cols-3 gap-2">
+              <MagneticButton
+                type="button"
+                disabled={runStatus === 'loading'}
+                onClick={() => onRunCycle('ai')}
+                className="glass-pill rounded-xl py-2 text-xs font-medium text-indigo-700 disabled:opacity-40"
+              >
+                Run AI Only
+              </MagneticButton>
+              <MagneticButton
+                type="button"
+                disabled={runStatus === 'loading'}
+                onClick={() => onRunCycle('python')}
+                className="glass-pill rounded-xl py-2 text-xs font-medium text-amber-700 disabled:opacity-40"
+              >
+                Run Python
+              </MagneticButton>
+              <HoldToConfirmButton
+                onConfirm={() => onResetBots()}
+                durationMs={900}
+                idleLabel="Hold Reset Bots"
+                holdingLabel="Hold…"
+                doneLabel="Bots Reset"
+                className="glass-pill text-rose-600 py-2"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Bot Holdings Quick View */}
+      <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        {['ai', 'python'].map((id) => {
+          const posList = competitors?.[id]?.positions || [];
+          const title = id === 'ai' ? 'AI Agent Holdings' : 'Python Quant Holdings';
+          const meta = COMPETITOR_META[id];
+          return (
+            <div key={id} className="glass-panel rounded-2xl p-4 sm:p-5">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-900/[0.07]">
+                <div className="flex items-center gap-2">
+                  {meta.icon}
+                  <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+                </div>
+                <span className="rounded-full bg-slate-900/[0.05] px-2 py-0.5 text-[10px] font-mono text-slate-600">
+                  {posList.length} open
+                </span>
+              </div>
+
+              {posList.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  No open positions yet. Click &ldquo;Run AI + Python Research Now&rdquo; to evaluate NSE opportunities.
+                </div>
+              ) : (
+                <div className="mt-2.5 divide-y divide-slate-900/[0.06]">
+                  {posList.map((pos) => {
+                    const pnlPos = pos.unrealized_pnl >= 0;
+                    return (
+                      <button
+                        key={pos.ticker}
+                        type="button"
+                        onClick={() => onSelectStockInTerminal(pos.ticker)}
+                        className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-slate-900/[0.03] rounded-lg px-2 spring-transition"
+                      >
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {shortTicker(pos.ticker)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {pos.quantity} sh · Avg {formatINR(pos.avg_buy_price)}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono tabular-nums">
+                          <div className="font-medium text-slate-900">
+                            {formatINR(pos.market_value)}
+                          </div>
+                          <div className={pnlPos ? 'text-emerald-600' : 'text-rose-600'}>
+                            {formatINR(pos.unrealized_pnl, { signed: true })} (
+                            {formatPercent(pos.unrealized_pnl_pct)})
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+
+      {/* 4. Live Market Research & Decision Feed */}
+      <section className="glass-panel rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-900/[0.07]">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Market Research &amp; Execution Log
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              Every technical signal and AI research memo behind the bots&apos; trades
+            </p>
+          </div>
+          <SquashSegmentedControl
+            size="sm"
+            options={LOG_FILTERS}
+            value={logFilter}
+            onChange={setLogFilter}
+          />
+        </div>
+
+        {filteredLogs.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500">
+            No research cycles run yet. Click &ldquo;Run AI + Python Research Now&rdquo; above to see live NSE analysis.
+          </div>
+        ) : (
+          <div className="mt-3 space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+            {filteredLogs.map((entry, idx) => {
+              const isAi = entry.competitor === 'ai';
+              const actionTone =
+                entry.action === 'BUY'
+                  ? 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25'
+                  : entry.action === 'SELL'
+                    ? 'bg-rose-500/12 text-rose-700 border-rose-500/25'
+                    : 'bg-slate-900/[0.05] text-slate-600 border-slate-900/[0.08]';
+
+              return (
+                <div
+                  key={`${entry.timestamp}-${entry.competitor}-${entry.ticker}-${idx}`}
+                  className="glass-subpanel rounded-2xl p-3.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                          isAi ? COMPETITOR_META.ai.pillBg : COMPETITOR_META.python.pillBg
+                        }`}
+                      >
+                        {isAi ? 'AI Agent' : 'Python Quant'}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectStockInTerminal(entry.ticker)}
+                        className="font-semibold text-slate-900 hover:underline"
+                      >
+                        {shortTicker(entry.ticker)}
+                      </button>
+
+                      <span className={`rounded-md px-2 py-0.5 text-[10px] font-semibold border ${actionTone}`}>
+                        {entry.action}
+                        {entry.executed && entry.quantity > 0 ? ` ${entry.quantity} sh` : ''}
+                      </span>
+
+                      <span className="font-mono text-[11px] text-slate-600">
+                        @ {formatINR(entry.price)}
+                      </span>
+                    </div>
+
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {formatTimestampIST(entry.timestamp)}
+                    </span>
+                  </div>
+
+                  <p className="mt-2 text-slate-700 leading-relaxed">{entry.thesis}</p>
+
+                  {entry.risk_note && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      <span className="font-medium text-slate-600">Risk:</span> {entry.risk_note}
+                    </p>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-500">
+                    {entry.rsi_14 !== null && entry.rsi_14 !== undefined && (
+                      <span>RSI-14: {entry.rsi_14}</span>
+                    )}
+                    {entry.sma_20 && <span>SMA20: ₹{entry.sma_20}</span>}
+                    {entry.pe_ratio && <span>P/E: {entry.pe_ratio}</span>}
+                    {entry.confidence && <span>Confidence: {entry.confidence}%</span>}
+                    {entry.score !== undefined && <span>Quant Score: {entry.score}/6</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
