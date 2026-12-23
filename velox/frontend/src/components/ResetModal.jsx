@@ -5,7 +5,7 @@ import {
   HoldToConfirmButton,
   SquashSegmentedControl,
 } from './MotionPrimitives';
-import { formatCurrency } from '../utils/formatters';
+import { DEFAULT_USD_INR, formatCurrency, formatUsdInr } from '../utils/formatters';
 
 const IN_BALANCE_PRESETS = [100000, 500000, 1000000];
 const US_BALANCE_PRESETS = [10000, 50000, 100000];
@@ -19,6 +19,7 @@ const SCOPE_OPTIONS = [
 export default function ResetModal({
   open,
   market = 'IN',
+  usdInrRate = DEFAULT_USD_INR,
   initialScope = 'all',
   onClose,
   onConfirm,
@@ -128,6 +129,12 @@ export default function ResetModal({
             rightAddon={market === 'US' ? 'USD' : 'INR'}
           />
 
+          {market === 'US' && valid && (
+            <div className="text-[11px] font-mono text-slate-500 px-1 -mt-1.5">
+              Indian Rupee equivalent: <span className="font-semibold text-slate-700">{formatUsdInr(parsedBalance, usdInrRate)}</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-2">
             {presets.map((amt) => (
               <button
@@ -136,7 +143,12 @@ export default function ResetModal({
                 onClick={() => setBalance(String(amt))}
                 className="glass-pill min-h-[40px] sm:min-h-0 rounded-lg py-2 sm:py-1.5 text-xs font-mono text-slate-700"
               >
-                {formatCurrency(amt, { market, decimals: 0 })}
+                <div>{formatCurrency(amt, { market, decimals: 0 })}</div>
+                {market === 'US' && (
+                  <div className="text-[9px] text-slate-400">
+                    {formatUsdInr(amt, usdInrRate)}
+                  </div>
+                )}
               </button>
             ))}
           </div>

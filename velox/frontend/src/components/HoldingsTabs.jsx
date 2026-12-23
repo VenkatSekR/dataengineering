@@ -2,14 +2,17 @@ import { useState } from 'react';
 import { ArrowRight, History, Layers } from 'lucide-react';
 import { SpotlightCard, SquashSegmentedControl } from './MotionPrimitives';
 import {
+  DEFAULT_USD_INR,
   formatCurrency,
   formatPercent,
-  formatTimestampMarket,
+  formatTimestampDual,
+  formatUsdInr,
   shortTicker,
 } from '../utils/formatters';
 
 export default function HoldingsTabs({
   market = 'IN',
+  usdInrRate = DEFAULT_USD_INR,
   positions = [],
   orders = [],
   activeSymbol,
@@ -17,6 +20,7 @@ export default function HoldingsTabs({
   onOpenPortfolio,
 }) {
   const [tab, setTab] = useState('holdings');
+  const isUS = market === 'US';
 
   const tabOptions = [
     {
@@ -106,13 +110,28 @@ export default function HoldingsTabs({
                           {pos.quantity}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-slate-700 tabular-nums">
-                          {formatCurrency(pos.avg_buy_price, { market })}
+                          <div>{formatCurrency(pos.avg_buy_price, { market })}</div>
+                          {isUS && (
+                            <div className="text-[10px] text-slate-400">
+                              {formatUsdInr(pos.avg_buy_price, usdInrRate)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-slate-900 font-medium tabular-nums">
-                          {formatCurrency(pos.current_price, { market })}
+                          <div>{formatCurrency(pos.current_price, { market })}</div>
+                          {isUS && (
+                            <div className="text-[10px] font-normal text-slate-400">
+                              {formatUsdInr(pos.current_price, usdInrRate)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-slate-900 tabular-nums">
-                          {formatCurrency(pos.market_value, { market })}
+                          <div>{formatCurrency(pos.market_value, { market })}</div>
+                          {isUS && (
+                            <div className="text-[10px] text-slate-400">
+                              {formatUsdInr(pos.market_value, usdInrRate)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 pl-3 text-right font-mono tabular-nums">
                           <div
@@ -128,6 +147,9 @@ export default function HoldingsTabs({
                             }`}
                           >
                             {formatPercent(pos.unrealized_pnl_pct)}
+                            {isUS
+                              ? ` · ${formatUsdInr(pos.unrealized_pnl, usdInrRate, { signed: true })}`
+                              : ''}
                           </div>
                         </td>
                       </tr>
@@ -145,7 +167,7 @@ export default function HoldingsTabs({
               <thead>
                 <tr className="border-b border-slate-900/[0.07] text-[11px] uppercase tracking-wider text-slate-500">
                   <th className="py-2.5 pr-4 font-medium">
-                    Timestamp ({market === 'US' ? 'ET' : 'IST'})
+                    Timestamp ({isUS ? 'ET / IST' : 'IST'})
                   </th>
                   <th className="py-2.5 px-3 font-medium">Side</th>
                   <th className="py-2.5 px-3 font-medium">Ticker</th>
@@ -160,6 +182,7 @@ export default function HoldingsTabs({
                   const isBuy = ord.side === 'BUY';
                   const hasPnl = ord.realized_pnl !== null && ord.realized_pnl !== undefined;
                   const pnlPos = Number(ord.realized_pnl ?? 0) >= 0;
+                  const tsDual = formatTimestampDual(ord.timestamp, market);
                   return (
                     <tr
                       key={ord.id}
@@ -168,7 +191,8 @@ export default function HoldingsTabs({
                       className="stagger-row group cursor-pointer hover:bg-slate-900/[0.03] spring-transition"
                     >
                       <td className="py-2.5 pr-4 font-mono text-[11px] text-slate-500 tabular-nums">
-                        {formatTimestampMarket(ord.timestamp, market)}
+                        <div>{tsDual.primary}</div>
+                        {tsDual.ist && <div className="text-[10px] text-sky-700/80">{tsDual.ist}</div>}
                       </td>
                       <td className="py-2.5 px-3">
                         <span
@@ -188,16 +212,33 @@ export default function HoldingsTabs({
                         {ord.quantity}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono text-slate-700 tabular-nums">
-                        {formatCurrency(ord.price, { market })}
+                        <div>{formatCurrency(ord.price, { market })}</div>
+                        {isUS && (
+                          <div className="text-[10px] text-slate-400">
+                            {formatUsdInr(ord.price, usdInrRate)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono text-slate-900 font-medium tabular-nums">
-                        {formatCurrency(ord.total, { market })}
+                        <div>{formatCurrency(ord.total, { market })}</div>
+                        {isUS && (
+                          <div className="text-[10px] font-normal text-slate-400">
+                            {formatUsdInr(ord.total, usdInrRate)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 pl-3 text-right font-mono tabular-nums">
                         {hasPnl ? (
-                          <span className={pnlPos ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>
-                            {formatCurrency(ord.realized_pnl, { market, signed: true })}
-                          </span>
+                          <div>
+                            <div className={pnlPos ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>
+                              {formatCurrency(ord.realized_pnl, { market, signed: true })}
+                            </div>
+                            {isUS && (
+                              <div className="text-[10px] text-slate-400">
+                                {formatUsdInr(ord.realized_pnl, usdInrRate, { signed: true })}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}

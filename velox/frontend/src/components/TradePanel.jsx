@@ -7,7 +7,7 @@ import {
   SquashSegmentedControl,
   VelocityTiltCard,
 } from './MotionPrimitives';
-import { formatCurrency, shortTicker } from '../utils/formatters';
+import { DEFAULT_USD_INR, formatCurrency, formatUsdInr, shortTicker } from '../utils/formatters';
 
 const QUICK_PERCENTS = [0.25, 0.5, 1.0];
 
@@ -18,6 +18,7 @@ const SIDE_OPTIONS = [
 
 export default function TradePanel({
   market = 'IN',
+  usdInrRate = DEFAULT_USD_INR,
   symbol,
   quote,
   cashBalance,
@@ -29,6 +30,7 @@ export default function TradePanel({
   const [qtyInput, setQtyInput] = useState('1');
   const [submitStatus, setSubmitStatus] = useState('idle');
 
+  const isUS = market === 'US';
   const price = Number(quote?.price ?? 0);
   const heldQty = Number(position?.quantity ?? 0);
   const maxBuyQty = price > 0 ? Math.floor(cashBalance / price) : 0;
@@ -109,6 +111,7 @@ export default function TradePanel({
             </div>
             <span className="rounded-lg bg-slate-900/[0.05] px-2 py-1 font-mono text-[11px] font-medium text-slate-700 border border-slate-900/[0.07]">
               {price > 0 ? formatCurrency(price, { market }) : '—'}
+              {isUS && price > 0 ? ` · ${formatUsdInr(price, usdInrRate)}` : ''}
             </span>
           </div>
 
@@ -154,39 +157,63 @@ export default function TradePanel({
                   <span className="text-slate-500">
                     {marketClock?.market_open ? 'Live Price' : 'Closing Price'}
                   </span>
-                  <span className="font-mono text-slate-800 tabular-nums">
-                    {price > 0 ? formatCurrency(price, { market }) : '—'}
-                  </span>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-slate-800">
+                      {price > 0 ? formatCurrency(price, { market }) : '—'}
+                    </div>
+                    {isUS && price > 0 && (
+                      <div className="text-[10px] text-slate-400">
+                        {formatUsdInr(price, usdInrRate)}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500">Order Total</span>
-                  <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                    {formatCurrency(orderTotal, { market })}
-                  </span>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-sm font-semibold text-slate-900">
+                      {formatCurrency(orderTotal, { market })}
+                    </div>
+                    {isUS && (
+                      <div className="text-[10px] text-slate-500">
+                        {formatUsdInr(orderTotal, usdInrRate)}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="border-t border-slate-900/[0.06] pt-2 flex items-center justify-between">
                   <span className="flex items-center gap-1 text-slate-500">
                     <Wallet className="h-3 w-3" />
                     Est. Cash After
                   </span>
-                  <span
-                    className={`font-mono tabular-nums ${
-                      projectedCash < 0 ? 'text-rose-600' : 'text-slate-800'
-                    }`}
-                  >
-                    {formatCurrency(projectedCash, { market })}
-                  </span>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className={projectedCash < 0 ? 'text-rose-600' : 'text-slate-800'}>
+                      {formatCurrency(projectedCash, { market })}
+                    </div>
+                    {isUS && (
+                      <div className="text-[10px] text-slate-400">
+                        {formatUsdInr(projectedCash, usdInrRate)}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 {estimatedRealizedPnl !== null && (
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">Est. Realized P&amp;L</span>
-                    <span
-                      className={`font-mono font-semibold tabular-nums ${
-                        estimatedRealizedPnl >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
-                    >
-                      {formatCurrency(estimatedRealizedPnl, { market, signed: true })}
-                    </span>
+                    <div className="text-right font-mono tabular-nums">
+                      <div
+                        className={`font-semibold ${
+                          estimatedRealizedPnl >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {formatCurrency(estimatedRealizedPnl, { market, signed: true })}
+                      </div>
+                      {isUS && (
+                        <div className="text-[10px] text-slate-400">
+                          {formatUsdInr(estimatedRealizedPnl, usdInrRate, { signed: true })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -221,6 +248,7 @@ export default function TradePanel({
               <span>Current Position</span>
               <span className="font-mono text-slate-700 tabular-nums">
                 {position.quantity} sh · Avg {formatCurrency(position.avg_buy_price, { market })}
+                {isUS ? ` (${formatUsdInr(position.avg_buy_price, usdInrRate)})` : ''}
               </span>
             </div>
           )}

@@ -176,6 +176,7 @@ def get_presets(market: str = Query(default="IN")):
     return {
         "market": mkt,
         "presets": items,
+        "usd_inr_rate": market_service.get_usd_inr_rate(),
         "market_clock": get_market_clock(mkt),
     }
 
@@ -223,6 +224,7 @@ def get_portfolio(market: str = Query(default="IN")):
     mkt, store, _, _ = _market_ctx(market)
     snapshot = store.get_snapshot()
     data = enrich_portfolio(snapshot, market_service, market=mkt)
+    data["usd_inr_rate"] = market_service.get_usd_inr_rate()
     data["market_clock"] = get_market_clock(mkt)
     return data
 
@@ -243,11 +245,14 @@ def execute_trade(payload: TradeRequest, market: str = Query(default="IN")):
             market_status=str(quote.get("market_status") or "OPEN"),
         )
         portfolio_data = enrich_portfolio(snapshot, market_service, market=mkt)
+        fx_rate = market_service.get_usd_inr_rate()
+        portfolio_data["usd_inr_rate"] = fx_rate
         portfolio_data["market_clock"] = get_market_clock(mkt)
         return {
             "order": order,
             "quote": quote,
             "portfolio": portfolio_data,
+            "usd_inr_rate": fx_rate,
         }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -278,8 +283,10 @@ def reset_portfolio(payload: ResetRequest, market: str = Query(default="IN")):
         mkt, store, _, _ = _market_ctx(market)
         snapshot = store.reset(payload.starting_balance)
         data = enrich_portfolio(snapshot, market_service, market=mkt)
+        fx_rate = market_service.get_usd_inr_rate()
+        data["usd_inr_rate"] = fx_rate
         data["market_clock"] = get_market_clock(mkt)
-        return {"portfolio": data}
+        return {"portfolio": data, "usd_inr_rate": fx_rate}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -287,14 +294,18 @@ def reset_portfolio(payload: ResetRequest, market: str = Query(default="IN")):
 @app.get("/api/arena")
 def get_arena(market: str = Query(default="IN")):
     _, _, mgr, _ = _market_ctx(market)
-    return mgr.get_arena_state()
+    state = mgr.get_arena_state()
+    state["usd_inr_rate"] = market_service.get_usd_inr_rate()
+    return state
 
 
 @app.post("/api/arena/run")
 def run_arena(payload: ArenaRunRequest, market: str = Query(default="IN")):
     try:
         _, _, mgr, _ = _market_ctx(market)
-        return mgr.run_cycle(payload.competitor)
+        state = mgr.run_cycle(payload.competitor)
+        state["usd_inr_rate"] = market_service.get_usd_inr_rate()
+        return state
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -302,14 +313,18 @@ def run_arena(payload: ArenaRunRequest, market: str = Query(default="IN")):
 @app.post("/api/arena/autopilot")
 def toggle_arena_autopilot(payload: ArenaAutopilotRequest, market: str = Query(default="IN")):
     _, _, mgr, _ = _market_ctx(market)
-    return mgr.set_autopilot(payload.enabled, payload.interval_minutes)
+    state = mgr.set_autopilot(payload.enabled, payload.interval_minutes)
+    state["usd_inr_rate"] = market_service.get_usd_inr_rate()
+    return state
 
 
 @app.post("/api/arena/reset")
 def reset_arena(payload: ArenaResetRequest, market: str = Query(default="IN")):
     try:
         _, _, mgr, _ = _market_ctx(market)
-        return mgr.reset_arena(payload.target, payload.starting_balance)
+        state = mgr.reset_arena(payload.target, payload.starting_balance)
+        state["usd_inr_rate"] = market_service.get_usd_inr_rate()
+        return state
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

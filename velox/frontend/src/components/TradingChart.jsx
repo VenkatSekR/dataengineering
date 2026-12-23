@@ -3,10 +3,12 @@ import { ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-ch
 import { Activity, CandlestickChart, TrendingUp } from 'lucide-react';
 import { SpotlightCard, SquashSegmentedControl } from './MotionPrimitives';
 import {
+  DEFAULT_USD_INR,
   formatChartTickMarket,
   formatChartTimeMarket,
   formatCurrency,
   formatPercent,
+  formatUsdInr,
   formatVolume,
   shortTicker,
 } from '../utils/formatters';
@@ -25,6 +27,7 @@ const CHART_TYPE_OPTIONS = [
 
 export default function TradingChart({
   market = 'IN',
+  usdInrRate = DEFAULT_USD_INR,
   symbol,
   quote,
   candles,
@@ -300,7 +303,8 @@ export default function TradingChart({
     prevPriceRef.current = livePrice;
   }, [quote?.price, symbol, candles, chartType]);
 
-  const marketLabel = market === 'US' ? 'US Equities (ET)' : 'NSE India';
+  const isUS = market === 'US';
+  const marketLabel = isUS ? 'US Equities (ET · IST)' : 'NSE India';
   const feedLabel = marketClock?.market_open
     ? marketClock.market_status === 'OPEN'
       ? 'Live Market Feed'
@@ -326,6 +330,7 @@ export default function TradingChart({
                   className="animate-badge-pop rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 border border-sky-500/25"
                 >
                   Holding {position.quantity} @ {formatCurrency(position.avg_buy_price, { market })}
+                  {isUS ? ` (${formatUsdInr(position.avg_buy_price, usdInrRate)})` : ''}
                 </span>
               )}
               {isRefreshing && (
@@ -361,6 +366,11 @@ export default function TradingChart({
                     }`}
                   >
                     {formatCurrency(price, { market })}
+                    {isUS && (
+                      <span className="ml-2 text-xs font-mono font-normal text-slate-500">
+                        {formatUsdInr(price, usdInrRate)}
+                      </span>
+                    )}
                   </div>
                   <div
                     className={`text-xs font-semibold tabular-nums ${
@@ -368,6 +378,11 @@ export default function TradingChart({
                     }`}
                   >
                     {formatCurrency(change, { market, signed: true })} ({formatPercent(changePct)})
+                    {isUS && (
+                      <span className="ml-1.5 font-mono text-[11px] opacity-80">
+                        · {formatUsdInr(change, usdInrRate, { signed: true })}
+                      </span>
+                    )}
                   </div>
                 </>
               ) : (
@@ -384,12 +399,22 @@ export default function TradingChart({
                 <div className="font-mono text-slate-700 tabular-nums">
                   {quote?.day_high ? formatCurrency(quote.day_high, { market }) : '—'}
                 </div>
+                {isUS && quote?.day_high ? (
+                  <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                    {formatUsdInr(quote.day_high, usdInrRate)}
+                  </div>
+                ) : null}
               </div>
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">Low</div>
                 <div className="font-mono text-slate-700 tabular-nums">
                   {quote?.day_low ? formatCurrency(quote.day_low, { market }) : '—'}
                 </div>
+                {isUS && quote?.day_low ? (
+                  <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                    {formatUsdInr(quote.day_low, usdInrRate)}
+                  </div>
+                ) : null}
               </div>
               <div className="hidden sm:block">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">Vol</div>

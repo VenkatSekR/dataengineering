@@ -18,7 +18,12 @@ import {
   TapPillGlide,
   VelocityTiltCard,
 } from './MotionPrimitives';
-import { formatPercent, shortTicker } from '../utils/formatters';
+import {
+  DEFAULT_USD_INR,
+  formatPercent,
+  formatUsdInr,
+  shortTicker,
+} from '../utils/formatters';
 
 const MARKET_OPTIONS = [
   { value: 'IN', label: '🇮🇳 IN' },
@@ -89,6 +94,7 @@ function marketClockLabel(market, clock) {
 
 export default function TopNavbar({
   market,
+  usdInrRate = DEFAULT_USD_INR,
   onChangeMarket,
   activePage,
   onChangePage,
@@ -267,6 +273,10 @@ export default function TopNavbar({
   const pnl = Number(portfolio?.unrealized_pnl ?? 0);
   const pnlPct = Number(portfolio?.unrealized_pnl_pct ?? 0);
   const pnlPositive = pnl >= 0;
+  const isUS = market === 'US';
+  const istShort = marketClock?.ist_time
+    ? marketClock.ist_time.replace(/:\d{2}\s*IST$/, ' IST')
+    : '';
 
   return (
     <header
@@ -453,6 +463,17 @@ export default function TopNavbar({
 
         {/* Velocity-Tilted Account Metrics + Clock + Refresh + Origin-Aware Menu */}
         <div className="flex flex-wrap items-center justify-between gap-2 xl:justify-end">
+          {isUS && marketClock && (
+            <div className="flex w-full items-center justify-between rounded-xl bg-sky-500/[0.06] border border-sky-500/15 px-2.5 py-1 text-[10px] font-mono text-slate-600 sm:hidden">
+              <span>
+                {marketClockLabel(market, marketClock)} {marketClock.local_time}
+              </span>
+              <span className="text-sky-700 font-semibold">
+                {istShort} · $1 = ₹{Number(usdInrRate).toFixed(2)}
+              </span>
+            </div>
+          )}
+
           <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2">
             <VelocityTiltCard maxTilt={3.5}>
               <div className="glass-subpanel rounded-xl px-2.5 py-1.5 sm:px-3">
@@ -462,6 +483,11 @@ export default function TopNavbar({
                 <div className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
                   <AnimatedNumber market={market} value={portfolio?.cash_balance ?? 0} />
                 </div>
+                {isUS && (
+                  <div className="text-[10px] font-mono text-slate-400 tabular-nums truncate">
+                    {formatUsdInr(portfolio?.cash_balance ?? 0, usdInrRate)}
+                  </div>
+                )}
               </div>
             </VelocityTiltCard>
 
@@ -473,6 +499,11 @@ export default function TopNavbar({
                 <div className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
                   <AnimatedNumber market={market} value={portfolio?.invested_value ?? 0} />
                 </div>
+                {isUS && (
+                  <div className="text-[10px] font-mono text-slate-400 tabular-nums truncate">
+                    {formatUsdInr(portfolio?.invested_value ?? 0, usdInrRate)}
+                  </div>
+                )}
               </div>
             </VelocityTiltCard>
 
@@ -491,6 +522,15 @@ export default function TopNavbar({
                     ({formatPercent(pnlPct)})
                   </span>
                 </div>
+                {isUS && (
+                  <div
+                    className={`text-[10px] font-mono tabular-nums truncate ${
+                      pnlPositive ? 'text-emerald-600/75' : 'text-rose-600/75'
+                    }`}
+                  >
+                    {formatUsdInr(pnl, usdInrRate, { signed: true })}
+                  </div>
+                )}
               </div>
             </VelocityTiltCard>
           </div>
@@ -505,8 +545,8 @@ export default function TopNavbar({
                     : 'bg-slate-900/[0.045] text-slate-600 border-slate-900/[0.08]'
                 }`}
                 title={
-                  market === 'US'
-                    ? `US 23/5 Hours (Core 09:30–16:00 ET) · Your IST: ${marketClock.ist_time}`
+                  isUS
+                    ? `US 23/5 Hours (Core 09:30–16:00 ET) · India: ${marketClock.ist_time} · Live FX: $1 = ₹${Number(usdInrRate).toFixed(2)}`
                     : 'NSE Equity Hours: 09:15 – 15:30 IST (Mon–Fri)'
                 }
               >
@@ -518,7 +558,17 @@ export default function TopNavbar({
                 <span>{marketClockLabel(market, marketClock)}</span>
                 <span className="font-mono text-[10px] opacity-80 tabular-nums">
                   {marketClock.local_time || marketClock.ist_time}
+                  {isUS && istShort ? ` · ${istShort}` : ''}
                 </span>
+              </div>
+            )}
+
+            {isUS && (
+              <div
+                className="hidden lg:flex items-center rounded-full bg-slate-900/[0.045] px-2 py-1 font-mono text-[10px] text-slate-600 border border-slate-900/[0.08]"
+                title="Live Yahoo Finance USD → INR FX Rate"
+              >
+                $1 = ₹{Number(usdInrRate).toFixed(2)}
               </div>
             )}
 

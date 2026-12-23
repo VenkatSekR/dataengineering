@@ -1,3 +1,5 @@
+export const DEFAULT_USD_INR = 92.85;
+
 export function formatCurrency(
   value,
   { market = 'IN', signed = false, decimals = 2 } = {}
@@ -26,6 +28,25 @@ export function formatCurrency(
 
 export function formatINR(value, options = {}) {
   return formatCurrency(value, { ...options, market: 'IN' });
+}
+
+export function formatUsdInr(
+  usdValue,
+  usdInrRate = DEFAULT_USD_INR,
+  { signed = false, approx = true, decimals } = {}
+) {
+  const num = Number(usdValue ?? 0);
+  const rate = Number(usdInrRate) > 0 ? Number(usdInrRate) : DEFAULT_USD_INR;
+  const inr = num * rate;
+  if (!Number.isFinite(inr)) return approx ? '≈ ₹0' : '₹0';
+  const resolvedDecimals =
+    decimals !== undefined ? decimals : Math.abs(inr) > 0 && Math.abs(inr) < 1000 ? 2 : 0;
+  const formatted = formatCurrency(inr, {
+    market: 'IN',
+    signed,
+    decimals: resolvedDecimals,
+  });
+  return approx ? `≈ ${formatted}` : formatted;
 }
 
 export function formatPercent(value, { signed = true } = {}) {
@@ -73,6 +94,17 @@ export function formatTimestampIST(isoString) {
   return formatTimestampMarket(isoString, 'IN');
 }
 
+export function formatTimestampDual(isoString, market = 'IN') {
+  const primary = formatTimestampMarket(isoString, market);
+  if (String(market).toUpperCase() !== 'US' || primary === '—') {
+    return { primary, ist: null };
+  }
+  return {
+    primary: `${primary} ET`,
+    ist: `${formatTimestampMarket(isoString, 'IN')} IST`,
+  };
+}
+
 export function shortTicker(symbol) {
   if (!symbol) return '';
   return symbol.replace(/\.(NS|BO)$/i, '');
@@ -81,14 +113,31 @@ export function shortTicker(symbol) {
 export function formatChartTimeMarket(unixSeconds, market = 'IN') {
   const isUS = String(market).toUpperCase() === 'US';
   const date = new Date(Number(unixSeconds) * 1000);
-  return date.toLocaleString(isUS ? 'en-US' : 'en-IN', {
-    timeZone: isUS ? 'America/New_York' : 'Asia/Kolkata',
+  if (!isUS) {
+    return date.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }
+  const etStr = date.toLocaleString('en-US', {
+    timeZone: 'America/New_York',
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   });
+  const istStr = date.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return `${etStr} ET · ${istStr} IST`;
 }
 
 export function formatChartTickMarket(unixSeconds, tickMarkType, market = 'IN') {

@@ -17,6 +17,8 @@ logger = logging.getLogger("velox.market")
 IST = timezone(timedelta(hours=5, minutes=30))
 US_ET = ZoneInfo("America/New_York")
 CACHE_TTL_SECONDS = 20
+FX_CACHE_TTL_SECONDS = 300
+DEFAULT_USD_INR_RATE = 92.85
 YF_TIMEOUT_SECONDS = 8.0
 
 MarketCode = Literal["IN", "US"]
@@ -252,6 +254,8 @@ class MarketDataService:
         self._search_cache: TTLCache[tuple[str, str], list[dict[str, str]]] = TTLCache(
             maxsize=512, ttl=300
         )
+        self._fx_cache: TTLCache[str, float] = TTLCache(maxsize=8, ttl=FX_CACHE_TTL_SECONDS)
+        self._stale_fx_rate: float = DEFAULT_USD_INR_RATE
         self._stale_quotes: dict[tuple[str, str], dict[str, Any]] = {}
         self._stale_history: dict[tuple[str, str, str], dict[str, Any]] = {}
         self._resolved_symbols: dict[str, str] = {}
@@ -658,9 +662,46 @@ class MarketDataService:
             self._search_cache[cache_key] = result
         return result
 
+    def _fetch_usd_inr_sync(self) -> float:
+        ticker = yf.Ticker("USDINR=X")
+        rate = 0.0
+        fast_info = getattr(ticker, "fast_info", None)
+        if fast_info is not None:
+            try:
+                rate = _safe_float(fast_info.get("lastPrice"))
+            except Exception:
+                pass
+        if rate <= 0:
+            hist = ticker.history(period="5d", interval="1d", auto_adjust=False)
+            if hist is not None and not hist.empty:
+                close_s = hist["Close"].dropna()
+                if not close_s.empty:
+                    rate = _safe_float(close_s.iloc[-1])
+        if rate <= 0:
+            raise ValueError("USDINR=X unavailable")
+        return round(rate, 4)
+
+    def get_usd_inr_rate(self) -> float:
+        """Return live cached USD->INR FX rate with 5m TTL and safe stale fallback."""
+        with self._lock:
+            cached = self._fx_cache.get("USDINR")
+            if cached is not None:
+                return cached
+        try:
+            rate = self._executor.submit(self._fetch_usd_inr_sync).result(timeout=YF_TIMEOUT_SECONDS)
+            with self._lock:
+                self._fx_cache["USDINR"] = rate
+                self._stale_fx_rate = rate
+            return rate
+        except Exception as exc:
+            logger.debug("USD/INR rate fallback to cached/default: %s", exc)
+            with self._lock:
+                return self._stale_fx_rate
+
     def warm_presets(self) -> None:
         """Warm IN + US presets in background at startup so initial clicks are instantaneous."""
         try:
+            self.get_usd_inr_rate()
             self.get_quotes([p["symbol"] for p in PRESET_STOCKS], market="IN")
             self.get_quotes([p["symbol"] for p in US_PRESET_STOCKS], market="US")
             self.get_history(PRESET_STOCKS[0]["symbol"], "1M", market="IN")

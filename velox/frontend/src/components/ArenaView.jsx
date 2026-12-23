@@ -20,11 +20,13 @@ import {
   VelocityTiltCard,
 } from './MotionPrimitives';
 import {
+  DEFAULT_USD_INR,
   formatChartTickMarket,
   formatChartTimeMarket,
   formatCurrency,
   formatPercent,
-  formatTimestampMarket,
+  formatTimestampDual,
+  formatUsdInr,
   shortTicker,
 } from '../utils/formatters';
 
@@ -54,6 +56,7 @@ const COMPETITOR_META = {
 
 export default function ArenaView({
   market = 'IN',
+  usdInrRate = DEFAULT_USD_INR,
   arena,
   onRefreshArena,
   onRunCycle,
@@ -62,6 +65,7 @@ export default function ArenaView({
   onSaveGeminiKey,
   onSelectStockInTerminal,
 }) {
+  const isUS = market === 'US';
   const chartContainerRef = useRef(null);
   const chartRef = useRef(null);
   const seriesRefs = useRef({ human: null, ai: null, python: null });
@@ -309,6 +313,11 @@ export default function ArenaView({
                       <div className="text-xl font-semibold tracking-tight text-slate-900">
                         <AnimatedNumber market={market} value={row.total_equity} />
                       </div>
+                      {isUS && (
+                        <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+                          {formatUsdInr(row.total_equity, usdInrRate)}
+                        </div>
+                      )}
                     </div>
                     <div
                       className={`text-right text-xs font-semibold tabular-nums ${
@@ -319,6 +328,11 @@ export default function ArenaView({
                       <div className="font-mono text-[11px]">
                         ({formatPercent(row.total_return_pct)})
                       </div>
+                      {isUS && (
+                        <div className="font-mono text-[10px] font-normal opacity-80">
+                          {formatUsdInr(row.total_return, usdInrRate, { signed: true })}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -328,6 +342,11 @@ export default function ArenaView({
                       <div className="font-mono font-medium text-slate-700 tabular-nums">
                         {formatCurrency(row.cash_balance, { market, decimals: 0 })}
                       </div>
+                      {isUS && (
+                        <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                          {formatUsdInr(row.cash_balance, usdInrRate)}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <div className="text-slate-400">Positions</div>
@@ -436,10 +455,20 @@ export default function ArenaView({
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">Last Cycle</span>
-                    <span className="font-mono text-[11px] text-slate-700">
-                      {autopilot.last_run_at
-                        ? formatTimestampMarket(autopilot.last_run_at, market)
-                        : 'Not run yet'}
+                    <span className="font-mono text-[11px] text-slate-700 text-right">
+                      {autopilot.last_run_at ? (
+                        (() => {
+                          const ts = formatTimestampDual(autopilot.last_run_at, market);
+                          return (
+                            <>
+                              <div>{ts.primary}</div>
+                              {ts.ist && <div className="text-[10px] text-sky-700">{ts.ist}</div>}
+                            </>
+                          );
+                        })()
+                      ) : (
+                        'Not run yet'
+                      )}
                     </span>
                   </div>
                 </div>
@@ -576,10 +605,14 @@ export default function ArenaView({
                             <div className="text-right font-mono tabular-nums">
                               <div className="font-medium text-slate-900">
                                 {formatCurrency(pos.market_value, { market })}
+                                {isUS ? ` · ${formatUsdInr(pos.market_value, usdInrRate)}` : ''}
                               </div>
                               <div className={pnlPos ? 'text-emerald-600' : 'text-rose-600'}>
                                 {formatCurrency(pos.unrealized_pnl, { market, signed: true })} (
                                 {formatPercent(pos.unrealized_pnl_pct)})
+                                {isUS
+                                  ? ` · ${formatUsdInr(pos.unrealized_pnl, usdInrRate, { signed: true })}`
+                                  : ''}
                               </div>
                             </div>
                           </button>
@@ -666,11 +699,15 @@ export default function ArenaView({
 
                           <span className="font-mono text-[11px] text-slate-600">
                             @ {formatCurrency(entry.price, { market })}
+                            {isUS ? ` (${formatUsdInr(entry.price, usdInrRate)})` : ''}
                           </span>
                         </div>
 
-                        <span className="font-mono text-[10px] text-slate-400">
-                          {formatTimestampMarket(entry.timestamp, market)}
+                        <span className="font-mono text-[10px] text-slate-400 text-right">
+                          {(() => {
+                            const ts = formatTimestampDual(entry.timestamp, market);
+                            return ts.ist ? `${ts.primary} · ${ts.ist}` : ts.primary;
+                          })()}
                         </span>
                       </div>
 

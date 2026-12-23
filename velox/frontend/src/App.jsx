@@ -8,7 +8,7 @@ import ResetModal from './components/ResetModal';
 import TopNavbar from './components/TopNavbar';
 import TradePanel from './components/TradePanel';
 import TradingChart from './components/TradingChart';
-import { formatCurrency, shortTicker } from './utils/formatters';
+import { DEFAULT_USD_INR, formatCurrency, formatUsdInr, shortTicker } from './utils/formatters';
 
 const DEFAULT_IN_PRESETS = [
   { symbol: 'RELIANCE.NS', short: 'RELIANCE', name: 'Reliance Industries Ltd' },
@@ -202,6 +202,7 @@ export default function App() {
   });
 
   const [arena, setArena] = useState(null);
+  const [usdInrRate, setUsdInrRate] = useState(DEFAULT_USD_INR);
   const [presets, setPresets] = useState(
     initialNav.market === 'US' ? DEFAULT_US_PRESETS : DEFAULT_IN_PRESETS
   );
@@ -347,7 +348,9 @@ export default function App() {
         return;
       }
       if (res.ok && mkt === marketRef.current) {
-        setArena(await res.json());
+        const data = await res.json();
+        if (Number(data?.usd_inr_rate) > 0) setUsdInrRate(Number(data.usd_inr_rate));
+        setArena(data);
       }
     } catch {
       // silent
@@ -369,12 +372,15 @@ export default function App() {
       if (mkt !== marketRef.current) return;
       if (presetsRes.ok) {
         const data = await presetsRes.json();
+        if (Number(data?.usd_inr_rate) > 0) setUsdInrRate(Number(data.usd_inr_rate));
         if (Array.isArray(data.presets) && data.presets.length > 0) {
           setPresets(data.presets);
         }
       }
       if (portfolioRes.ok) {
-        setPortfolio(await portfolioRes.json());
+        const pData = await portfolioRes.json();
+        if (Number(pData?.usd_inr_rate) > 0) setUsdInrRate(Number(pData.usd_inr_rate));
+        setPortfolio(pData);
       }
       markSynced();
     } catch {
@@ -637,6 +643,7 @@ export default function App() {
           pushToast('error', 'Order Rejected', data.detail || 'Trade validation failed.');
           return false;
         }
+        if (Number(data?.usd_inr_rate) > 0) setUsdInrRate(Number(data.usd_inr_rate));
         setPortfolio(data.portfolio);
         if (data.quote) {
           quoteCacheRef.current.set(`${mkt}::${ticker}`, data.quote);
@@ -645,13 +652,15 @@ export default function App() {
           }
         }
         const ord = data.order;
+        const rate = Number(data?.usd_inr_rate) || usdInrRate;
+        const inrSuffix = mkt === 'US' ? ` (${formatUsdInr(ord.total, rate)})` : '';
         pushToast(
           'success',
           `${ord.side} ${ord.quantity} ${shortTicker(ord.ticker)}`,
           `Filled @ ${formatCurrency(ord.price, { market: mkt })} · Total ${formatCurrency(
             ord.total,
             { market: mkt }
-          )}`
+          )}${inrSuffix}`
         );
         return true;
       } catch {
@@ -828,6 +837,7 @@ export default function App() {
       <div className="safe-area-shell mx-auto flex max-w-[1600px] flex-col gap-3.5 sm:gap-4">
         <TopNavbar
           market={market}
+          usdInrRate={usdInrRate}
           onChangeMarket={handleChangeMarket}
           activePage={activePage}
           onChangePage={setActivePage}
@@ -849,6 +859,7 @@ export default function App() {
         {activePage === 'arena' ? (
           <ArenaView
             market={market}
+            usdInrRate={usdInrRate}
             arena={arena}
             onRefreshArena={fetchArena}
             onRunCycle={handleRunArenaCycle}
@@ -863,6 +874,7 @@ export default function App() {
         ) : activePage === 'portfolio' ? (
           <PortfolioView
             market={market}
+            usdInrRate={usdInrRate}
             portfolio={portfolio}
             onSelectStockInTerminal={handleSelectSymbol}
             onOpenReset={() => {
@@ -876,6 +888,7 @@ export default function App() {
               <div className="lg:col-span-8 xl:col-span-9">
                 <TradingChart
                   market={market}
+                  usdInrRate={usdInrRate}
                   symbol={activeSymbol}
                   quote={activeQuote}
                   candles={activeCandles}
@@ -890,6 +903,7 @@ export default function App() {
               <div className="lg:col-span-4 xl:col-span-3">
                 <TradePanel
                   market={market}
+                  usdInrRate={usdInrRate}
                   symbol={activeSymbol}
                   quote={activeQuote}
                   cashBalance={portfolio.cash_balance}
@@ -902,6 +916,7 @@ export default function App() {
 
             <HoldingsTabs
               market={market}
+              usdInrRate={usdInrRate}
               positions={portfolio.positions}
               orders={portfolio.orders}
               activeSymbol={activeSymbol}
@@ -915,6 +930,7 @@ export default function App() {
       <ResetModal
         open={resetOpen}
         market={market}
+        usdInrRate={usdInrRate}
         initialScope={resetScope}
         onClose={() => setResetOpen(false)}
         onConfirm={handleResetAccount}

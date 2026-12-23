@@ -17,11 +17,13 @@ import {
   VelocityTiltCard,
 } from './MotionPrimitives';
 import {
+  DEFAULT_USD_INR,
   formatChartTickMarket,
   formatChartTimeMarket,
   formatCurrency,
   formatPercent,
-  formatTimestampMarket,
+  formatTimestampDual,
+  formatUsdInr,
   shortTicker,
 } from '../utils/formatters';
 
@@ -42,10 +44,12 @@ const LEDGER_FILTERS = [
 
 export default function PortfolioView({
   market = 'IN',
+  usdInrRate = DEFAULT_USD_INR,
   portfolio,
   onSelectStockInTerminal,
   onOpenReset,
 }) {
+  const isUS = market === 'US';
   const chartContainerRef = useRef(null);
   const chartRef = useRef(null);
   const areaSeriesRef = useRef(null);
@@ -266,6 +270,11 @@ export default function PortfolioView({
               <div className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
                 <AnimatedNumber market={market} value={totalEquity} />
               </div>
+              {isUS && (
+                <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                  {formatUsdInr(totalEquity, usdInrRate)}
+                </div>
+              )}
               <div
                 className={`mt-1 text-xs font-semibold tabular-nums ${
                   returnPositive ? 'text-emerald-600' : 'text-rose-600'
@@ -273,6 +282,7 @@ export default function PortfolioView({
               >
                 {formatCurrency(totalReturn, { market, signed: true })} (
                 {formatPercent(totalReturnPct)}) overall
+                {isUS ? ` · ${formatUsdInr(totalReturn, usdInrRate, { signed: true })}` : ''}
               </div>
             </div>
           </VelocityTiltCard>
@@ -290,8 +300,14 @@ export default function PortfolioView({
               <div className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
                 <AnimatedNumber market={market} value={portfolio?.cash_balance ?? 0} />
               </div>
+              {isUS && (
+                <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                  {formatUsdInr(portfolio?.cash_balance ?? 0, usdInrRate)}
+                </div>
+              )}
               <div className="mt-1 text-xs text-slate-500 tabular-nums">
                 Market Value Held: {formatCurrency(portfolio?.market_value ?? 0, { market })}
+                {isUS ? ` (${formatUsdInr(portfolio?.market_value ?? 0, usdInrRate)})` : ''}
               </div>
             </div>
           </VelocityTiltCard>
@@ -313,6 +329,11 @@ export default function PortfolioView({
               >
                 <AnimatedNumber market={market} value={realizedPnl} signed />
               </div>
+              {isUS && (
+                <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                  {formatUsdInr(realizedPnl, usdInrRate, { signed: true })}
+                </div>
+              )}
               <div className="mt-1 text-xs text-slate-500 tabular-nums">
                 Win Rate: {sim.closed_trades > 0 ? `${sim.win_rate_pct ?? 0}%` : 'No closed sells yet'}
               </div>
@@ -336,8 +357,14 @@ export default function PortfolioView({
               >
                 <AnimatedNumber market={market} value={unrealizedPnl} signed />
               </div>
+              {isUS && (
+                <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                  {formatUsdInr(unrealizedPnl, usdInrRate, { signed: true })}
+                </div>
+              )}
               <div className="mt-1 text-xs text-slate-500 tabular-nums">
                 Cost Basis: {formatCurrency(portfolio?.invested_value ?? 0, { market })}
+                {isUS ? ` (${formatUsdInr(portfolio?.invested_value ?? 0, usdInrRate)})` : ''}
               </div>
             </div>
           </VelocityTiltCard>
@@ -436,6 +463,11 @@ export default function PortfolioView({
                         <span className="font-semibold text-slate-900">
                           {formatCurrency(item.value, { market, decimals: 0 })}
                         </span>
+                        {isUS && (
+                          <span className="text-[10px] text-slate-400">
+                            ({formatUsdInr(item.value, usdInrRate)})
+                          </span>
+                        )}
                       </div>
                     </button>
                   ))}
@@ -457,6 +489,7 @@ export default function PortfolioView({
                   <span className="text-slate-500">Total Turnover</span>
                   <span className="font-mono text-slate-800 tabular-nums">
                     {formatCurrency(sim.total_turnover ?? 0, { market })}
+                    {isUS ? ` (${formatUsdInr(sim.total_turnover ?? 0, usdInrRate)})` : ''}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -544,6 +577,11 @@ export default function PortfolioView({
                           </div>
                           <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
                             {formatCurrency(pos.market_value, { market })}
+                            {isUS && (
+                              <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+                                {formatUsdInr(pos.market_value, usdInrRate)}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="text-right font-mono tabular-nums">
@@ -560,6 +598,9 @@ export default function PortfolioView({
                             }`}
                           >
                             {formatPercent(pos.unrealized_pnl_pct)}
+                            {isUS
+                              ? ` · ${formatUsdInr(pos.unrealized_pnl, usdInrRate, { signed: true })}`
+                              : ''}
                           </div>
                         </div>
                       </div>
@@ -614,7 +655,7 @@ export default function PortfolioView({
                   <thead>
                     <tr className="border-b border-slate-900/[0.07] text-[11px] uppercase tracking-wider text-slate-500">
                       <th className="py-2.5 pr-4 font-medium">
-                        Timestamp ({market === 'US' ? 'ET' : 'IST'})
+                        Timestamp ({isUS ? 'ET / IST' : 'IST'})
                       </th>
                       <th className="py-2.5 px-3 font-medium">Side</th>
                       <th className="py-2.5 px-3 font-medium">Ticker</th>
@@ -633,6 +674,7 @@ export default function PortfolioView({
                       const isBuy = ord.side === 'BUY';
                       const hasPnl = ord.realized_pnl !== null && ord.realized_pnl !== undefined;
                       const pnlPos = Number(ord.realized_pnl ?? 0) >= 0;
+                      const tsDual = formatTimestampDual(ord.timestamp, market);
                       return (
                         <tr
                           key={ord.id}
@@ -641,7 +683,8 @@ export default function PortfolioView({
                           className="stagger-row group cursor-pointer hover:bg-slate-900/[0.03] spring-transition"
                         >
                           <td className="py-2.5 pr-4 font-mono text-[11px] text-slate-500 tabular-nums">
-                            {formatTimestampMarket(ord.timestamp, market)}
+                            <div>{tsDual.primary}</div>
+                            {tsDual.ist && <div className="text-[10px] text-sky-700/80">{tsDual.ist}</div>}
                           </td>
                           <td className="py-2.5 px-3">
                             <span
@@ -661,10 +704,20 @@ export default function PortfolioView({
                             {ord.quantity}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-slate-700 tabular-nums">
-                            {formatCurrency(ord.price, { market })}
+                            <div>{formatCurrency(ord.price, { market })}</div>
+                            {isUS && (
+                              <div className="text-[10px] text-slate-400">
+                                {formatUsdInr(ord.price, usdInrRate)}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-slate-900 font-medium tabular-nums">
-                            {formatCurrency(ord.total, { market })}
+                            <div>{formatCurrency(ord.total, { market })}</div>
+                            {isUS && (
+                              <div className="text-[10px] font-normal text-slate-400">
+                                {formatUsdInr(ord.total, usdInrRate)}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3">
                             <span className="rounded-md bg-slate-900/[0.05] px-2 py-0.5 text-[10px] font-mono text-slate-600">
@@ -677,15 +730,22 @@ export default function PortfolioView({
                           </td>
                           <td className="py-2.5 pl-3 text-right font-mono tabular-nums">
                             {hasPnl ? (
-                              <span
-                                className={
-                                  pnlPos
-                                    ? 'text-emerald-600 font-semibold'
-                                    : 'text-rose-600 font-semibold'
-                                }
-                              >
-                                {formatCurrency(ord.realized_pnl, { market, signed: true })}
-                              </span>
+                              <div>
+                                <div
+                                  className={
+                                    pnlPos
+                                      ? 'text-emerald-600 font-semibold'
+                                      : 'text-rose-600 font-semibold'
+                                  }
+                                >
+                                  {formatCurrency(ord.realized_pnl, { market, signed: true })}
+                                </div>
+                                {isUS && (
+                                  <div className="text-[10px] text-slate-400">
+                                    {formatUsdInr(ord.realized_pnl, usdInrRate, { signed: true })}
+                                  </div>
+                                )}
+                              </div>
                             ) : (
                               <span className="text-slate-400">—</span>
                             )}
