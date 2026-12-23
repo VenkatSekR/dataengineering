@@ -3,15 +3,30 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import requests
 
 from backend.portfolio import PortfolioStore
 
+from .risk_rules import (
+    DAILY_LOSS_LIMIT_PCT,
+    DEFAULT_STOP_LOSS_PCT,
+    DEFAULT_TARGET_PCT,
+    MAX_BUY_DAY_CHG_PCT,
+    MAX_BUY_RSI,
+    MAX_POSITION_WEIGHT,
+    MIN_HOLD_MINUTES,
+    REENTRY_COOLDOWN_MINUTES,
+    build_trade_lesson,
+    cash_reserve_pct,
+    compute_daily_pnl_pct,
+    fmt_signed_curr,
+    minutes_since,
+    recent_sell_cooldown_map,
+)
+
 logger = logging.getLogger("velox.agent.ai")
-IST = timezone(timedelta(hours=5, minutes=30))
 
 GEMINI_MODELS = (
     "gemini-3-flash-preview",
@@ -19,31 +34,7 @@ GEMINI_MODELS = (
     "gemini-flash-latest",
     "gemini-flash-lite-latest",
 )
-MAX_AI_POSITION_WEIGHT = 0.22  # Max 22% of equity per stock
-MIN_CASH_RESERVE_PCT = 0.10    # Keep at least 10% cash reserve
-MIN_HOLD_MINUTES = 90          # Minimum hold time before non-stop-loss exit
-REENTRY_COOLDOWN_MINUTES = 60  # Prevent buying back right after a sell
-AI_STOP_LOSS_PCT = -2.5        # Always allow cutting real losers <= -2.5%
-MIN_PROFIT_EXIT_PCT = 1.2      # Avoid tiny micro-profit churn (< +1.2%)
-MAX_BUY_RSI = 73.0             # Avoid buying overbought spikes
-MAX_BUY_DAY_CHG_PCT = 6.5      # Avoid chasing parabolic intraday spikes
-
-
-def _fmt_signed_curr(curr: str, amount: float) -> str:
-    sign = "+" if amount >= 0 else "-"
-    return f"{sign}{curr}{abs(amount):,.2f}"
-
-
-def _minutes_since(iso_ts: str | None) -> float | None:
-    if not iso_ts:
-        return None
-    try:
-        dt = datetime.fromisoformat(iso_ts)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=IST)
-        return max(0.0, (datetime.now(IST) - dt.astimezone(IST)).total_seconds() / 60.0)
-    except ValueError:
-        return None
+MIN_PROFIT_EXIT_PCT = 1.5  # Avoid micro-scalps after brokerage/STT/DP friction
 
 
 def _build_gemini_prompt(
@@ -52,6 +43,9 @@ def _build_gemini_prompt(
     total_equity: float,
     positions: dict[str, Any],
     market: str = "IN",
+    market_regime: dict[str, Any] | None = None,
+    lessons: list[str] | None = None,
+    daily_pnl_pct: float = 0.0,
 ) -> str:
     is_us = str(market).upper() == "US"
     curr = "$" if is_us else "₹"
@@ -68,12 +62,17 @@ def _build_gemini_prompt(
             "sector": item.get("sector"),
             ("price_usd" if is_us else "price_inr"): item["price"],
             "day_change_pct": item.get("day_change_percent"),
-            "sma_20": item.get("sma_20"),
-            "sma_50": item.get("sma_50"),
+            "ema_20": item.get("ema_20"),
+            "ema_50": item.get("ema_50"),
+            "sma_200": item.get("sma_200"),
+            "vwap": item.get("vwap"),
+            "above_vwap": item.get("above_vwap"),
             "rsi_14": item.get("rsi_14"),
             "mom_5d_pct": item.get("momentum_5d_pct"),
             "mom_20d_pct": item.get("momentum_20d_pct"),
             "volume_ratio": item.get("volume_ratio"),
+            "liquid": item.get("liquid", True),
+            "news_risk": item.get("news_risk", "NEUTRAL"),
             "pe_ratio": item.get("pe_ratio"),
             "high_52w": item.get("high_52w"),
             "low_52w": item.get("low_52w"),
@@ -88,7 +87,7 @@ def _build_gemini_prompt(
         cur_px = price_map.get(sym, avg_buy)
         unr_pnl = round((cur_px - avg_buy) * qty, 2)
         unr_pct = round(((cur_px - avg_buy) / avg_buy) * 100, 2) if avg_buy > 0 else 0.0
-        held_mins = _minutes_since(pos.get("updated_at") or pos.get("date"))
+        held_mins = minutes_since(pos.get("updated_at") or pos.get("date"))
         held_summary[sym] = {
             "qty": qty,
             "avg_buy": avg_buy,
@@ -99,30 +98,49 @@ def _build_gemini_prompt(
             "held_minutes": round(held_mins, 1) if held_mins is not None else None,
         }
 
+    regime_txt = (
+        f"{market_regime.get('index_name', 'Index')}={market_regime.get('regime', 'NEUTRAL')} "
+        f"(px {market_regime.get('price')}, 20EMA {market_regime.get('ema_20')}, "
+        f"50EMA {market_regime.get('ema_50')}, 200SMA {market_regime.get('sma_200')}, "
+        f"day {market_regime.get('day_change_pct')}%)"
+        if market_regime
+        else "NEUTRAL"
+    )
+    reserve_pct = int(cash_reserve_pct(market_regime) * 100)
+    lessons_block = (
+        f"Recent Self-Review Lessons (do NOT repeat past mistakes): {json.dumps(lessons[:6])}\n"
+        if lessons
+        else ""
+    )
     session_note = (
         f"Session: {market_status} ({price_source}). During EXTENDED_HOURS / PRE_MARKET, "
-        "liquidity is thinner — be extra selective and keep entries small (<=10% allocation, max 1 buy)."
+        "liquidity is thinner — be extra selective (<=10% allocation, max 1 buy)."
         if price_source == "EXTENDED_HOURS"
         else f"Session: {market_status} ({price_source})."
     )
 
     return (
-        f"You are Velox AI, a {mkt_label} research portfolio manager running a disciplined "
-        "paper-trading simulation.\n"
-        f"Available Cash: {curr}{cash_balance:,.2f} | Total Equity: {curr}{total_equity:,.2f} | {session_note}\n"
+        f"You are Velox AI, an institutional {mkt_label} portfolio manager running a disciplined simulation.\n"
+        f"Cash: {curr}{cash_balance:,.2f} | Equity: {curr}{total_equity:,.2f} | Day P&L: {daily_pnl_pct:+.2f}% | {session_note}\n"
+        f"Market Regime: {regime_txt}\n"
         f"Current Open Positions (with live P&L): {json.dumps(held_summary)}\n"
+        f"{lessons_block}"
         f"Live {mkt_label} Market Research Data:\n{json.dumps(compact_market, indent=2)}\n\n"
-        "STRICT DISCIPLINE RULES:\n"
-        "1. Always check `position_status` and `unrealized_pnl_pct` before proposing any SELL. "
-        "NEVER claim you are locking in gains or taking profit if `position_status` is `IN_LOSS` — "
-        "explicitly state whether you are realizing a profit or cutting a loss.\n"
-        "2. Avoid whipsaw churning: do NOT sell positions held under 90 minutes (`held_minutes < 90`) "
-        "unless cutting a serious breakdown (`unrealized_pnl_pct <= -2.5`). Do not micro-scalp tiny <1% gains.\n"
-        "3. Do NOT chase overbought spikes (`rsi_14 > 72` or `day_change_pct > +6%`), and keep >=10% cash reserve.\n"
-        "4. Propose at most 2 BUY decisions (1 during EXTENDED_HOURS) and only high-conviction SELL exits.\n"
+        "STRICT TRADING PLAYBOOK:\n"
+        "1. Market Regime & Cash Buffer: Respect the benchmark regime. Keep >= "
+        f"{reserve_pct}% cash buffer when setups are unclear or BEARISH.\n"
+        "2. Trend + Momentum + VWAP + Volume + Liquidity: Prefer stocks with 20 EMA > 50 EMA and Price >= 200 SMA, "
+        "RSI <= 70 (or oversold bounce < 35), high volume confirmation (volume_ratio >= 1.1), price >= VWAP intraday, "
+        "liquid=true, and no HIGH_RISK negative news.\n"
+        "3. Position Sizing & 1:2 Risk-to-Reward: Never exceed 20% of equity per stock (target 12-18%). "
+        "Every entry targets ~+8.5% upside vs -4.0% fixed stop-loss.\n"
+        "4. Profit/Loss Honesty & Anti-Churn (Brokerage/STT/DP fees apply): Always verify `position_status` and `unrealized_pnl_pct`. "
+        "NEVER say locking in gains if `position_status` is `IN_LOSS`. Do NOT sell positions held < 90m unless hitting stop-loss, "
+        "and avoid micro-scalping < 1.5% gains.\n"
+        "5. Propose at most 2 high-conviction BUY decisions (or HOLD cash if unclear) and justified SELL exits.\n"
         "Return ONLY valid JSON matching this exact schema:\n"
         f'{{"decisions": [{{"ticker": "{sample_ticker}", "action": "BUY"|"SELL"|"HOLD", '
-        '"allocation_pct": 12, "confidence": 78, "thesis": "2-sentence research rationale", '
+        '"allocation_pct": 14, "confidence": 78, "thesis": "2-sentence research rationale", '
         '"risk_note": "1-sentence key risk"}]}'
     )
 
@@ -170,57 +188,63 @@ def _fallback_research_decisions(
     research_items: list[dict[str, Any]],
     positions: dict[str, Any],
     market: str = "IN",
+    market_regime: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Fundamental + sentiment-keyword + momentum fallback when GEMINI_API_KEY is unset."""
+    """Fundamental + technical + VWAP + sentiment fallback when Gemini is unavailable."""
     curr = "$" if str(market).upper() == "US" else "₹"
-    positive_words = ("surge", "growth", "profit", "beat", "win", "expansion", "upgrade", "record", "rally")
-    negative_words = ("drop", "loss", "miss", "downgrade", "probe", "lawsuit", "slump", "fall", "cut")
-
+    regime = str((market_regime or {}).get("regime") or "NEUTRAL").upper()
     scored: list[tuple[float, dict[str, Any], str]] = []
-    for item in research_items:
-        sym = item["symbol"]
-        price = float(item["price"])
-        sma_20 = float(item.get("sma_20") or price)
-        rsi = float(item.get("rsi_14") or 50.0)
-        pe = item.get("pe_ratio")
-        mom_20d = float(item.get("momentum_20d_pct") or 0.0)
-        headlines_text = " ".join(item.get("headlines", [])).lower()
 
-        news_bias = sum(1 for w in positive_words if w in headlines_text) - sum(
-            1 for w in negative_words if w in headlines_text
-        )
+    for item in research_items:
+        price = float(item["price"])
+        ema_20 = float(item.get("ema_20") or item.get("sma_20") or price)
+        ema_50 = float(item.get("ema_50") or item.get("sma_50") or ema_20)
+        sma_200 = float(item.get("sma_200") or ema_50)
+        rsi = float(item.get("rsi_14") or 50.0)
+        vol_ratio = float(item.get("volume_ratio") or 1.0)
+        above_vwap = bool(item.get("above_vwap", True))
+        news_risk = str(item.get("news_risk") or "NEUTRAL")
+        pe = item.get("pe_ratio")
+
         score = 0.0
         notes: list[str] = []
 
-        if pe is not None and 0 < float(pe) < 28:
-            score += 1.5
-            notes.append(f"reasonable P/E ({pe})")
-        elif pe is not None and float(pe) > 65:
-            score -= 0.5
-            notes.append(f"rich P/E ({pe})")
-
-        if price > sma_20 and 38 <= rsi <= 65:
-            score += 1.5
-            notes.append(f"constructive trend above SMA20 with RSI {rsi}")
-        elif rsi < 34:
-            score += 1.5
-            notes.append(f"deeply oversold RSI ({rsi})")
-        elif rsi > 73:
+        if ema_20 > ema_50 and price >= sma_200:
+            score += 2.0
+            notes.append("20EMA > 50EMA above 200SMA")
+        elif price < sma_200 and ema_20 < ema_50:
             score -= 2.0
-            notes.append(f"stretched RSI ({rsi})")
+            notes.append("below 200SMA downtrend")
 
-        if mom_20d > 2.0:
+        if 38 <= rsi <= 65:
             score += 1.0
-            notes.append(f"20D return {mom_20d:+.1f}%")
-        elif mom_20d < -8.0:
-            score -= 1.0
+            notes.append(f"RSI {rsi}")
+        elif rsi < 34 and price >= sma_200 * 0.96:
+            score += 1.5
+            notes.append(f"oversold bounce watch RSI {rsi}")
+        elif rsi > 70:
+            score -= 2.0
+            notes.append(f"overbought RSI {rsi}")
 
-        if news_bias > 0:
+        if vol_ratio >= 1.15:
             score += 1.0
-            notes.append("positive headline tone")
-        elif news_bias < 0:
+            notes.append(f"volume {vol_ratio}x")
+        if above_vwap:
+            score += 0.5
+            notes.append("above VWAP")
+
+        if pe is not None and 0 < float(pe) < 28:
+            score += 0.5
+            notes.append(f"P/E {pe}")
+        if news_risk == "POSITIVE":
+            score += 1.0
+            notes.append("positive news")
+        elif news_risk == "HIGH_RISK":
+            score -= 3.0
+            notes.append("negative headline risk")
+        elif news_risk == "CAUTION":
             score -= 1.0
-            notes.append("cautious headline tone")
+            notes.append("caution news")
 
         summary = "; ".join(notes) if notes else f"neutral setup near {curr}{price}"
         scored.append((score, item, summary))
@@ -228,31 +252,32 @@ def _fallback_research_decisions(
     scored.sort(key=lambda t: t[0], reverse=True)
     decisions: list[dict[str, Any]] = []
     buys_planned = 0
+    min_buy_sc = 3.5 if regime == "BEARISH" else 2.5
 
     for sc, item, summary in scored:
         sym = item["symbol"]
         held = sym in positions
-        if held and sc <= -1.0:
+        if held and sc <= -1.5:
             decisions.append(
                 {
                     "ticker": sym,
                     "action": "SELL",
                     "allocation_pct": 100,
-                    "confidence": 72,
-                    "thesis": f"Trimming {item['name']} on weakening research setup ({summary}).",
-                    "risk_note": "Could miss a rebound if broader market sentiment turns.",
+                    "confidence": 78,
+                    "thesis": f"Exiting {item['name']} on weakening setup ({summary}).",
+                    "risk_note": "Could miss rebound if index reverses.",
                 }
             )
-        elif not held and sc >= 2.5 and buys_planned < 2:
+        elif not held and sc >= min_buy_sc and buys_planned < (1 if regime == "BEARISH" else 2):
             buys_planned += 1
             decisions.append(
                 {
                     "ticker": sym,
                     "action": "BUY",
-                    "allocation_pct": 15,
-                    "confidence": min(88, int(60 + sc * 7)),
-                    "thesis": f"Accumulating {item['name']} ({item.get('sector')}) backed by {summary}.",
-                    "risk_note": f"Monitor support near {curr}{item.get('support_20d')}.",
+                    "allocation_pct": 14,
+                    "confidence": min(88, int(62 + sc * 6)),
+                    "thesis": f"Entering {item['name']} ({item.get('sector')}) backed by {summary}.",
+                    "risk_note": f"Fixed SL {curr}{round(float(item['price']) * 0.96, 2)} · Target {curr}{round(float(item['price']) * 1.085, 2)}.",
                 }
             )
         else:
@@ -262,8 +287,8 @@ def _fallback_research_decisions(
                     "action": "HOLD",
                     "allocation_pct": 0,
                     "confidence": 60,
-                    "thesis": f"Holding stance on {item['name']} ({summary}).",
-                    "risk_note": "Awaiting stronger fundamental/trend confirmation.",
+                    "thesis": f"Holding {item['name']} ({summary}).",
+                    "risk_note": "Waiting for stronger trend + volume confirmation.",
                 }
             )
     return decisions
@@ -274,8 +299,10 @@ def run_ai_research_cycle(
     research_items: list[dict[str, Any]],
     api_key: str | None = None,
     market: str = "IN",
+    market_regime: dict[str, Any] | None = None,
+    lessons: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Run Gemini AI (or fallback) market research cycle with anti-whipsaw & P&L guardrails."""
+    """Run Gemini AI (or fallback) market research cycle enforcing all 13 institutional rules."""
     is_us = str(market).upper() == "US"
     curr = "$" if is_us else "₹"
     snapshot = store.get_snapshot()
@@ -289,18 +316,13 @@ def run_ai_research_cycle(
         for sym, pos in positions.items()
     )
     total_equity = cash + market_val
-    max_per_stock = total_equity * MAX_AI_POSITION_WEIGHT
-    min_cash_reserve = total_equity * MIN_CASH_RESERVE_PCT
-
-    # Track recent SELL timestamps per ticker for re-entry cooldown
-    recent_sell_mins: dict[str, float] = {}
-    for ord_item in orders_history[:40]:
-        if ord_item.get("side") == "SELL":
-            tkr = str(ord_item.get("ticker") or "").upper()
-            if tkr and tkr not in recent_sell_mins:
-                mins = _minutes_since(ord_item.get("timestamp"))
-                if mins is not None:
-                    recent_sell_mins[tkr] = mins
+    max_per_stock = total_equity * MAX_POSITION_WEIGHT
+    reserve_pct = cash_reserve_pct(market_regime)
+    min_cash_reserve = total_equity * reserve_pct
+    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity)
+    daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
+    recent_sell_mins = recent_sell_cooldown_map(orders_history)
+    regime_name = str((market_regime or {}).get("regime") or "NEUTRAL").upper()
 
     effective_key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
     engine_label = "Gemini 3 Flash AI"
@@ -309,26 +331,78 @@ def run_ai_research_cycle(
     if effective_key:
         try:
             prompt = _build_gemini_prompt(
-                research_items, cash, total_equity, positions, market=market
+                research_items,
+                cash,
+                total_equity,
+                positions,
+                market=market,
+                market_regime=market_regime,
+                lessons=lessons,
+                daily_pnl_pct=daily_pnl_pct,
             )
             raw_decisions, used_model = _call_gemini(prompt, effective_key)
             engine_label = f"Gemini AI ({used_model})"
         except Exception as exc:
             logger.warning("Gemini API call failed, using fallback researcher: %s", exc)
             engine_label = "Fallback Research Engine (Gemini unavailable)"
-            raw_decisions = _fallback_research_decisions(research_items, positions, market=market)
+            raw_decisions = _fallback_research_decisions(
+                research_items, positions, market=market, market_regime=market_regime
+            )
     else:
         engine_label = "Fallback Research Engine (Add GEMINI_API_KEY for Gemini AI)"
-        raw_decisions = _fallback_research_decisions(research_items, positions, market=market)
+        raw_decisions = _fallback_research_decisions(
+            research_items, positions, market=market, market_regime=market_regime
+        )
+
+    raw_by_sym = {
+        str(dec.get("ticker") or "").strip().upper(): dec
+        for dec in raw_decisions
+        if str(dec.get("ticker") or "").strip()
+    }
+
+    # Auto-enforce fixed stop-loss / 1:2 R:R take-profit on held positions even if AI skips them
+    for sym, pos in positions.items():
+        if sym in quote_map:
+            px = float(quote_map[sym]["price"])
+            avg = float(pos["avg_buy_price"])
+            pct = ((px - avg) / avg) * 100 if avg > 0 else 0.0
+            cur_action = str((raw_by_sym.get(sym) or {}).get("action") or "HOLD").upper()
+            if pct <= DEFAULT_STOP_LOSS_PCT and cur_action != "SELL":
+                raw_decisions.insert(
+                    0,
+                    {
+                        "ticker": sym,
+                        "action": "SELL",
+                        "allocation_pct": 100,
+                        "confidence": 95,
+                        "thesis": f"Fixed {DEFAULT_STOP_LOSS_PCT}% stop-loss triggered ({pct:+.2f}%).",
+                        "risk_note": "Capital preservation stop-loss.",
+                    },
+                )
+            elif pct >= DEFAULT_TARGET_PCT and cur_action != "SELL":
+                raw_decisions.insert(
+                    0,
+                    {
+                        "ticker": sym,
+                        "action": "SELL",
+                        "allocation_pct": 100,
+                        "confidence": 92,
+                        "thesis": f"1:2+ R:R profit target reached ({pct:+.2f}% >= +{DEFAULT_TARGET_PCT}%).",
+                        "risk_note": "Locking full target gain.",
+                    },
+                )
 
     executed_orders: list[dict[str, Any]] = []
     final_decisions: list[dict[str, Any]] = []
+    processed_syms: set[str] = set()
     buys_executed = 0
 
     for dec in raw_decisions:
         sym = str(dec.get("ticker") or "").strip().upper()
-        if sym not in quote_map:
+        if sym not in quote_map or sym in processed_syms:
             continue
+        processed_syms.add(sym)
+
         item = quote_map[sym]
         price = float(item["price"])
         action = str(dec.get("action") or "HOLD").upper()
@@ -336,47 +410,48 @@ def run_ai_research_cycle(
         risk_note = str(dec.get("risk_note") or "").strip()
         confidence = int(dec.get("confidence") or 65)
         is_extended = str(item.get("price_source") or "") == "EXTENDED_HOURS"
-        max_buys_allowed = 1 if is_extended else 2
-        alloc_cap = 10.0 if is_extended else 22.0
+        max_buys_allowed = 1 if (is_extended or regime_name == "BEARISH") else 2
+        alloc_cap = 10.0 if is_extended else (14.0 if regime_name == "BEARISH" else 18.0)
         alloc_pct = min(alloc_cap, max(5.0, float(dec.get("allocation_pct") or 14.0))) / 100.0
 
         executed = False
         qty = 0
+        charges = 0.0
+        lesson: str | None = None
+        stop_loss_px: float | None = None
+        target_px: float | None = None
 
         if action == "SELL" and sym in positions:
             pos = positions[sym]
             held_qty = int(pos["quantity"])
             avg_buy = float(pos["avg_buy_price"])
             pnl_pct = ((price - avg_buy) / avg_buy) * 100 if avg_buy > 0 else 0.0
-            held_mins = _minutes_since(pos.get("updated_at") or pos.get("date"))
+            held_mins = minutes_since(pos.get("updated_at") or pos.get("date"))
             sell_ratio = min(1.0, max(0.25, float(dec.get("allocation_pct") or 100) / 100.0))
             planned_qty = max(1, min(held_qty, int(round(held_qty * sell_ratio))))
             est_realized = (price - avg_buy) * planned_qty
 
-            # Guard 1: Anti-whipsaw minimum hold time for noise zone (-2.5% .. +2.5%)
             if (
                 held_mins is not None
                 and held_mins < MIN_HOLD_MINUTES
-                and AI_STOP_LOSS_PCT < pnl_pct < 2.5
+                and DEFAULT_STOP_LOSS_PCT < pnl_pct < 2.5
             ):
                 action = "HOLD"
                 thesis = (
                     f"[Anti-whipsaw hold · {held_mins:.0f}m < {MIN_HOLD_MINUTES}m min hold, "
                     f"P&L {pnl_pct:+.2f}%] {thesis}"
                 )
-            # Guard 2: Don't panic-sell tiny <2.5% red noise dips unless thesis is high-conviction breakdown
-            elif est_realized < 0 and pnl_pct > AI_STOP_LOSS_PCT and confidence < 85:
+            elif est_realized < 0 and pnl_pct > DEFAULT_STOP_LOSS_PCT and confidence < 85:
                 action = "HOLD"
                 thesis = (
-                    f"[Holding minor drawdown · P&L {_fmt_signed_curr(curr, est_realized)} "
-                    f"({pnl_pct:+.2f}%)] {thesis}"
+                    f"[Holding within {DEFAULT_STOP_LOSS_PCT}% SL · P&L "
+                    f"{fmt_signed_curr(curr, est_realized)} ({pnl_pct:+.2f}%)] {thesis}"
                 )
-            # Guard 3: Don't micro-scalp tiny <1.2% gains
             elif est_realized >= 0 and pnl_pct < MIN_PROFIT_EXIT_PCT and confidence < 85:
                 action = "HOLD"
                 thesis = (
-                    f"[Holding small gain · P&L {_fmt_signed_curr(curr, est_realized)} "
-                    f"({pnl_pct:+.2f}%)] {thesis}"
+                    f"[Holding toward +{DEFAULT_TARGET_PCT}% target · P&L "
+                    f"{fmt_signed_curr(curr, est_realized)} ({pnl_pct:+.2f}%)] {thesis}"
                 )
             else:
                 try:
@@ -387,11 +462,13 @@ def run_ai_research_cycle(
                         price=price,
                         price_source=str(item.get("price_source") or "CLOSING_PRICE"),
                         market_status=str(item.get("market_status") or "CLOSED"),
+                        apply_charges=True,
                     )
                     executed_orders.append(order)
                     cash = float(snapshot["cash_balance"])
                     positions = snapshot.get("positions", {})
                     qty = planned_qty
+                    charges = float(order.get("charges") or 0.0)
                     executed = True
                     realized = float(order.get("realized_pnl") or est_realized)
                     outcome_tag = "PROFIT" if realized >= 0 else "LOSS"
@@ -399,10 +476,11 @@ def run_ai_research_cycle(
                         phrase in thesis.lower()
                         for phrase in ("locking in gain", "lock in gain", "taking profit", "take profit")
                     ):
-                        thesis = f"Cutting losing position ({_fmt_signed_curr(curr, realized)}, {pnl_pct:+.2f}%)."
+                        thesis = f"Cutting losing position ({fmt_signed_curr(curr, realized)}, {pnl_pct:+.2f}%)."
+                    lesson = build_trade_lesson(sym, curr, realized, pnl_pct, held_mins, item)
                     thesis = (
-                        f"[EXIT {outcome_tag} {_fmt_signed_curr(curr, realized)} / {pnl_pct:+.2f}%] "
-                        f"{thesis}"
+                        f"[EXIT {outcome_tag} {fmt_signed_curr(curr, realized)} / {pnl_pct:+.2f}% · "
+                        f"Fee {curr}{charges:.2f}] {thesis}"
                     )
                 except ValueError:
                     action = "HOLD"
@@ -411,10 +489,27 @@ def run_ai_research_cycle(
         elif action == "BUY" and buys_executed < max_buys_allowed:
             rsi_val = float(item.get("rsi_14") or 50.0)
             day_chg = float(item.get("day_change_percent") or 0.0)
+            ema_20 = float(item.get("ema_20") or item.get("sma_20") or price)
+            ema_50 = float(item.get("ema_50") or item.get("sma_50") or ema_20)
+            sma_200 = float(item.get("sma_200") or ema_50)
+            vol_ratio = float(item.get("volume_ratio") or 1.0)
+            is_liquid = bool(item.get("liquid", True))
+            news_risk = str(item.get("news_risk") or "NEUTRAL")
             sold_ago = recent_sell_mins.get(sym)
-            min_conf = 78 if is_extended else 68
+            min_conf = 78 if (is_extended or regime_name == "BEARISH") else 68
 
-            if sold_ago is not None and sold_ago < REENTRY_COOLDOWN_MINUTES:
+            if daily_loss_halted:
+                action = "HOLD"
+                thesis = (
+                    f"[Daily loss limit active ({daily_pnl_pct:+.2f}% <= {DAILY_LOSS_LIMIT_PCT}%)] {thesis}"
+                )
+            elif not is_liquid:
+                action = "HOLD"
+                thesis = f"[Liquidity filter · insufficient daily turnover] {thesis}"
+            elif news_risk == "HIGH_RISK":
+                action = "HOLD"
+                thesis = f"[News risk filter · negative headline catalyst] {thesis}"
+            elif sold_ago is not None and sold_ago < REENTRY_COOLDOWN_MINUTES:
                 action = "HOLD"
                 thesis = (
                     f"[Re-entry cooldown · sold {sold_ago:.0f}m ago < {REENTRY_COOLDOWN_MINUTES}m] {thesis}"
@@ -422,13 +517,22 @@ def run_ai_research_cycle(
             elif rsi_val > MAX_BUY_RSI or day_chg > MAX_BUY_DAY_CHG_PCT:
                 action = "HOLD"
                 thesis = (
-                    f"[Chasing blocked · RSI {rsi_val:.1f}, Day {day_chg:+.1f}%] {thesis}"
+                    f"[Momentum cap · RSI {rsi_val:.1f} (> {MAX_BUY_RSI}) or Day {day_chg:+.1f}%] {thesis}"
+                )
+            elif price < sma_200 and ema_20 < ema_50:
+                action = "HOLD"
+                thesis = (
+                    f"[Trend filter · below 200SMA ({curr}{sma_200}) & 20EMA < 50EMA] {thesis}"
+                )
+            elif float(item.get("momentum_5d_pct") or 0.0) > 2.0 and vol_ratio < 0.85:
+                action = "HOLD"
+                thesis = (
+                    f"[Volume confirmation missing · breakout vol {vol_ratio}x < 0.85x] {thesis}"
                 )
             elif confidence < min_conf:
                 action = "HOLD"
                 thesis = (
-                    f"[Low conviction for {'extended hours' if is_extended else 'entry'} · "
-                    f"conf {confidence}% < {min_conf}%] {thesis}"
+                    f"[Low conviction · conf {confidence}% < {min_conf}% ({regime_name})] {thesis}"
                 )
             else:
                 deployable_cash = max(0.0, cash - min_cash_reserve)
@@ -446,12 +550,20 @@ def run_ai_research_cycle(
                             price=price,
                             price_source=str(item.get("price_source") or "CLOSING_PRICE"),
                             market_status=str(item.get("market_status") or "CLOSED"),
+                            apply_charges=True,
                         )
                         executed_orders.append(order)
                         cash = float(snapshot["cash_balance"])
                         positions = snapshot.get("positions", {})
                         buys_executed += 1
                         executed = True
+                        charges = float(order.get("charges") or 0.0)
+                        stop_loss_px = round(price * (1.0 + DEFAULT_STOP_LOSS_PCT / 100.0), 2)
+                        target_px = round(price * (1.0 + DEFAULT_TARGET_PCT / 100.0), 2)
+                        thesis = (
+                            f"[SL {curr}{stop_loss_px} · Target {curr}{target_px} (1:2.1 R:R) · "
+                            f"Fee {curr}{charges:.2f}] {thesis}"
+                        )
                     except ValueError:
                         action = "HOLD"
                         qty = 0
@@ -468,11 +580,18 @@ def run_ai_research_cycle(
                 "action": action,
                 "quantity": qty,
                 "price": price,
+                "charges": charges,
+                "stop_loss_price": stop_loss_px,
+                "target_price": target_px,
+                "lesson": lesson,
                 "confidence": confidence,
                 "thesis": thesis,
                 "risk_note": risk_note,
                 "pe_ratio": item.get("pe_ratio"),
                 "rsi_14": item.get("rsi_14"),
+                "vwap": item.get("vwap"),
+                "ema_20": item.get("ema_20"),
+                "sma_200": item.get("sma_200"),
                 "headlines": item.get("headlines", [])[:2],
                 "executed": executed,
             }

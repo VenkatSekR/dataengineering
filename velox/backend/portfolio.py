@@ -16,6 +16,29 @@ def _now_ist_iso() -> str:
     return datetime.now(IST).isoformat(timespec="seconds")
 
 
+def calculate_trade_charges(
+    side: Literal["BUY", "SELL"],
+    order_total: float,
+    currency_symbol: str = "₹",
+) -> float:
+    """Compute realistic simulated brokerage, STT/regulatory fees, stamp duty, and DP charges."""
+    if order_total <= 0:
+        return 0.0
+    if currency_symbol == "$":
+        # US zero-commission equities: spread/slippage (~0.03%) + SEC/TAF regulatory sell fee
+        spread_cost = order_total * 0.0003
+        reg_fee = max(0.02, order_total * 0.00003) if (side == "SELL" and order_total >= 50) else 0.0
+        return round(spread_cost + reg_fee, 2)
+
+    # India NSE equity delivery-style charges (STT 0.1%, NSE txn, SEBI, Stamp on BUY, DP on SELL, GST)
+    stt = order_total * 0.001
+    exch_sebi = order_total * (0.0000297 + 0.000001)
+    gst = exch_sebi * 0.18
+    stamp = (order_total * 0.00015) if side == "BUY" else 0.0
+    dp_charge = 15.93 if (side == "SELL" and order_total >= 500) else 0.0
+    return round(stt + exch_sebi + gst + stamp + dp_charge, 2)
+
+
 class PortfolioStore:
     """In-memory portfolio state synced atomically to local portfolio.json on writes."""
 
@@ -68,6 +91,7 @@ class PortfolioStore:
         price: float,
         price_source: str = "LIVE_MARKET",
         market_status: str = "OPEN",
+        apply_charges: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         if quantity <= 0:
             raise ValueError("Quantity must be at least 1 share.")
@@ -76,6 +100,11 @@ class PortfolioStore:
 
         unit_price = round(float(price), 2)
         order_total = round(unit_price * quantity, 2)
+        charges = (
+            calculate_trade_charges(side, order_total, self._currency_symbol)
+            if apply_charges
+            else 0.0
+        )
         now = _now_ist_iso()
 
         with self._lock:
@@ -86,12 +115,13 @@ class PortfolioStore:
             realized_pnl: float | None = None
 
             if side == "BUY":
-                if order_total > cash + 1e-6:
+                total_debit = round(order_total + charges, 2)
+                if total_debit > cash + 1e-6:
                     raise ValueError(
-                        f"Insufficient cash: order requires {self._currency_symbol}{order_total:,.2f}, "
+                        f"Insufficient cash: order requires {self._currency_symbol}{total_debit:,.2f}, "
                         f"available {self._currency_symbol}{cash:,.2f}."
                     )
-                new_cash = round(max(0.0, cash - order_total), 2)
+                new_cash = round(max(0.0, cash - total_debit), 2)
                 existing = positions.get(ticker)
                 if existing:
                     old_qty = int(existing["quantity"])
@@ -119,8 +149,8 @@ class PortfolioStore:
                         f"Insufficient holdings: cannot sell {quantity} shares of {ticker} (holding {held_qty})."
                     )
                 avg_buy = float(existing["avg_buy_price"])
-                realized_pnl = round((unit_price - avg_buy) * quantity, 2)
-                new_cash = round(cash + order_total, 2)
+                realized_pnl = round(((unit_price - avg_buy) * quantity) - charges, 2)
+                new_cash = round(max(0.0, cash + order_total - charges), 2)
                 remaining_qty = held_qty - quantity
 
                 if remaining_qty == 0:
@@ -140,6 +170,7 @@ class PortfolioStore:
                 "quantity": quantity,
                 "price": unit_price,
                 "total": order_total,
+                "charges": charges,
                 "realized_pnl": realized_pnl,
                 "price_source": price_source,
                 "market_status": market_status,

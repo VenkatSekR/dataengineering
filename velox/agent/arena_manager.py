@@ -100,6 +100,7 @@ class ArenaManager:
             "last_run_at": None,
             "last_ai_engine": None,
             "last_python_engine": None,
+            "lessons": [],
         }
         if self._config_path.exists():
             try:
@@ -182,36 +183,54 @@ class ArenaManager:
         with self._run_lock:
             with self._lock:
                 watchlist = list(self._config.get("watchlist") or self._default_watchlist)
+                lessons = list(self._config.get("lessons") or [])
             gemini_key = self._effective_gemini_key()
 
             research_items = self._collector.collect(watchlist, market=self.market)
             if not research_items:
                 raise ValueError(f"Unable to collect {self.market} market research data right now.")
+            regime = self._collector.get_market_regime(self.market)
 
             now_iso = _now_ist_iso()
             new_logs: list[dict[str, Any]] = []
+            new_lessons: list[str] = []
 
             if target in ("all", "ai"):
                 ai_res = run_ai_research_cycle(
-                    self.ai_store, research_items, api_key=gemini_key, market=self.market
+                    self.ai_store,
+                    research_items,
+                    api_key=gemini_key,
+                    market=self.market,
+                    market_regime=regime,
+                    lessons=lessons,
                 )
                 with self._lock:
                     self._config["last_ai_engine"] = ai_res["engine"]
                 for dec in ai_res["decisions"]:
                     new_logs.append({**dec, "engine": ai_res["engine"], "timestamp": now_iso})
+                    if dec.get("lesson"):
+                        new_lessons.append(str(dec["lesson"]))
 
             if target in ("all", "python"):
                 py_res = run_python_quant_cycle(
-                    self.python_store, research_items, market=self.market
+                    self.python_store,
+                    research_items,
+                    market=self.market,
+                    market_regime=regime,
                 )
                 with self._lock:
                     self._config["last_python_engine"] = py_res["engine"]
                 for dec in py_res["decisions"]:
                     new_logs.append({**dec, "engine": py_res["engine"], "timestamp": now_iso})
+                    if dec.get("lesson"):
+                        new_lessons.append(str(dec["lesson"]))
 
             new_logs.sort(key=lambda d: (0 if d.get("executed") else 1))
 
             with self._lock:
+                if new_lessons:
+                    merged = new_lessons + list(self._config.get("lessons") or [])
+                    self._config["lessons"] = list(dict.fromkeys(merged))[:12]
                 self._config["last_run_at"] = now_iso
                 self._save_json(self._config_path, self._config)
                 self._logs = (new_logs + self._logs)[:120]
@@ -258,6 +277,8 @@ class ArenaManager:
         with self._lock:
             if target in ("all", "bots"):
                 self._logs = []
+                self._config["lessons"] = []
+                self._save_json(self._config_path, self._config)
             elif target in ("ai", "python"):
                 self._logs = [entry for entry in self._logs if entry.get("competitor") != target]
             self._save_json(self._logs_path, self._logs)
@@ -336,6 +357,8 @@ class ArenaManager:
         return {
             "market": self.market,
             "market_clock": clock,
+            "market_regime": self._collector.get_market_regime(self.market),
+            "lessons": list(cfg.get("lessons") or []),
             "leaderboard": leaderboard,
             "competitors": {c["id"]: c["portfolio"] for c in competitors},
             "logs": logs,

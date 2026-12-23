@@ -75,14 +75,101 @@ def _compute_rsi(series: pd.Series, period: int = 14) -> float | None:
     return round(100.0 - (100.0 / (1.0 + rs)), 2)
 
 
+NEGATIVE_NEWS_WORDS = (
+    "fraud", "lawsuit", "probe", "sebi", "sec ", "bankrupt", "default",
+    "downgrade", "slump", "crash", "miss", "warning", "cut guidance", "investigation",
+)
+POSITIVE_NEWS_WORDS = (
+    "beat", "surge", "record", "upgrade", "expansion", "approval", "profit", "rally", "contract",
+)
+
+
+def _classify_news_risk(headlines: list[str]) -> str:
+    text = " ".join(headlines).lower()
+    if not text:
+        return "NEUTRAL"
+    neg_hits = sum(1 for w in NEGATIVE_NEWS_WORDS if w in text)
+    pos_hits = sum(1 for w in POSITIVE_NEWS_WORDS if w in text)
+    if neg_hits >= 2:
+        return "HIGH_RISK"
+    if neg_hits == 1 and pos_hits == 0:
+        return "CAUTION"
+    if pos_hits >= 1 and neg_hits == 0:
+        return "POSITIVE"
+    return "NEUTRAL"
+
+
 class ResearchCollector:
-    """Fetches technical indicators, fundamentals, and recent headlines for NSE stocks."""
+    """Fetches technical indicators (EMA/SMA/RSI/VWAP), liquidity, regime, and headlines."""
 
     def __init__(self, market_service: MarketDataService) -> None:
         self._market = market_service
         self._lock = threading.RLock()
         self._research_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(maxsize=256, ttl=60)
+        self._regime_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=8, ttl=300)
         self._executor = ThreadPoolExecutor(max_workers=6, thread_name_prefix="research")
+
+    def get_market_regime(self, market: str = "IN") -> dict[str, Any]:
+        """Evaluate overall market direction via benchmark index (NIFTY 50 for IN, S&P 500 for US)."""
+        mkt = normalize_market(market)
+        with self._lock:
+            cached = self._regime_cache.get(mkt)
+            if cached is not None:
+                return cached
+
+        bench_sym = "SPY" if mkt == "US" else "^NSEI"
+        bench_name = "S&P 500 (SPY)" if mkt == "US" else "NIFTY 50"
+        try:
+            q = self._market.get_quote(bench_sym, market=mkt)
+            px = float(q["price"])
+            day_chg = float(q.get("change_percent") or 0.0)
+            df = yf.Ticker(bench_sym).history(period="1y", interval="1d", auto_adjust=False)
+            if df is not None and not df.empty:
+                closes = df["Close"].dropna().astype(float)
+                ema_20 = round(float(closes.ewm(span=20, adjust=False).mean().iloc[-1]), 2)
+                ema_50 = round(float(closes.ewm(span=50, adjust=False).mean().iloc[-1]), 2)
+                sma_200 = (
+                    round(float(closes.tail(200).mean()), 2)
+                    if len(closes) >= 200
+                    else round(float(closes.mean()), 2)
+                )
+            else:
+                ema_20 = ema_50 = sma_200 = px
+
+            if px > ema_20 and ema_20 >= ema_50 and px >= sma_200:
+                regime = "BULLISH"
+            elif px < ema_20 and (ema_20 < ema_50 or px < sma_200 or day_chg <= -1.2):
+                regime = "BEARISH"
+            else:
+                regime = "NEUTRAL"
+
+            result = {
+                "market": mkt,
+                "index_symbol": bench_sym,
+                "index_name": bench_name,
+                "price": px,
+                "day_change_pct": day_chg,
+                "ema_20": ema_20,
+                "ema_50": ema_50,
+                "sma_200": sma_200,
+                "regime": regime,
+            }
+            with self._lock:
+                self._regime_cache[mkt] = result
+            return result
+        except Exception as exc:
+            logger.debug("Market regime check fallback (%s): %s", mkt, exc)
+            return {
+                "market": mkt,
+                "index_symbol": bench_sym,
+                "index_name": bench_name,
+                "price": 0.0,
+                "day_change_pct": 0.0,
+                "ema_20": 0.0,
+                "ema_50": 0.0,
+                "sma_200": 0.0,
+                "regime": "NEUTRAL",
+            }
 
     def _collect_one_sync(self, raw_symbol: str, market: str = "IN") -> dict[str, Any]:
         mkt = normalize_market(market)
@@ -91,7 +178,7 @@ class ResearchCollector:
         resolved = quote.get("resolved_symbol") or symbol
 
         ticker = yf.Ticker(resolved)
-        df = ticker.history(period="4mo", interval="1d", auto_adjust=False)
+        df = ticker.history(period="1y", interval="1d", auto_adjust=False)
         if df is None or df.empty:
             raise ValueError(f"Insufficient daily history for {symbol}")
 
@@ -102,7 +189,29 @@ class ResearchCollector:
         price = float(quote["price"])
         sma_20 = round(float(closes.tail(20).mean()), 2) if len(closes) >= 20 else round(float(closes.mean()), 2)
         sma_50 = round(float(closes.tail(50).mean()), 2) if len(closes) >= 50 else sma_20
+        sma_200 = round(float(closes.tail(200).mean()), 2) if len(closes) >= 200 else sma_50
+        ema_20 = round(float(closes.ewm(span=20, adjust=False).mean().iloc[-1]), 2)
+        ema_50 = round(float(closes.ewm(span=50, adjust=False).mean().iloc[-1]), 2)
         rsi_14 = _compute_rsi(closes, 14)
+
+        # Intraday VWAP anchor (best-effort from latest session 5m bars)
+        vwap = price
+        try:
+            intraday = ticker.history(
+                period="1d", interval="5m", auto_adjust=False, prepost=(mkt == "US")
+            )
+            if intraday is not None and not intraday.empty:
+                intra = intraday.dropna(subset=["High", "Low", "Close", "Volume"])
+                vol_s = intra["Volume"].astype(float)
+                vol_sum = float(vol_s.sum())
+                if vol_sum > 0:
+                    tp = (intra["High"].astype(float) + intra["Low"].astype(float) + intra["Close"].astype(float)) / 3.0
+                    vwap = round(float((tp * vol_s).sum() / vol_sum), 2)
+        except Exception:
+            vwap = price
+
+        above_vwap = price >= vwap if vwap > 0 else True
+        vwap_diff_pct = round(((price - vwap) / vwap) * 100, 2) if vwap > 0 else 0.0
 
         mom_5d = (
             round(((price - float(closes.iloc[-6])) / float(closes.iloc[-6])) * 100, 2)
@@ -118,6 +227,10 @@ class ResearchCollector:
         avg_vol_20 = float(volumes.tail(20).mean()) if len(volumes) >= 20 else float(volumes.mean())
         last_vol = float(volumes.iloc[-1]) if len(volumes) > 0 else 0.0
         volume_ratio = round(last_vol / avg_vol_20, 2) if avg_vol_20 > 0 else 1.0
+        avg_daily_turnover = round(avg_vol_20 * price, 2)
+        # Liquidity filter: >= ₹5 Cr/day in IN or >= $25M/day in US (best-effort if Yahoo reports 0 volume)
+        min_turnover = 25_000_000.0 if mkt == "US" else 50_000_000.0
+        liquid = True if avg_vol_20 <= 0 else (avg_daily_turnover >= min_turnover)
 
         returns = closes.pct_change().dropna()
         volatility_20d = (
@@ -163,6 +276,8 @@ class ResearchCollector:
         except Exception:
             pass
 
+        news_risk = _classify_news_risk(headlines)
+
         return {
             "symbol": symbol,
             "name": quote.get("name", symbol.replace(".NS", "")),
@@ -172,10 +287,18 @@ class ResearchCollector:
             "market_status": quote.get("market_status", "CLOSED"),
             "sma_20": sma_20,
             "sma_50": sma_50,
+            "sma_200": sma_200,
+            "ema_20": ema_20,
+            "ema_50": ema_50,
+            "vwap": vwap,
+            "above_vwap": above_vwap,
+            "vwap_diff_pct": vwap_diff_pct,
             "rsi_14": rsi_14,
             "momentum_5d_pct": mom_5d,
             "momentum_20d_pct": mom_20d,
             "volume_ratio": volume_ratio,
+            "avg_daily_turnover": avg_daily_turnover,
+            "liquid": liquid,
             "volatility_20d_pct": volatility_20d,
             "support_20d": low_20d,
             "resistance_20d": high_20d,
@@ -185,6 +308,7 @@ class ResearchCollector:
             "high_52w": high_52w,
             "low_52w": low_52w,
             "headlines": headlines,
+            "news_risk": news_risk,
             "researched_at": datetime.now(timezone.utc).isoformat(),
         }
 

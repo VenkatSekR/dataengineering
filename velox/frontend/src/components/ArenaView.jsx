@@ -454,6 +454,21 @@ export default function ArenaView({
                     </button>
                   </div>
                   <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500 whitespace-nowrap">Market Regime</span>
+                    <span
+                      className={`font-mono text-[11px] font-semibold whitespace-nowrap ${
+                        arena?.market_regime?.regime === 'BULLISH'
+                          ? 'text-emerald-600'
+                          : arena?.market_regime?.regime === 'BEARISH'
+                            ? 'text-rose-600'
+                            : 'text-amber-600'
+                      }`}
+                    >
+                      {arena?.market_regime?.index_name || (market === 'US' ? 'S&P 500' : 'NIFTY 50')} ·{' '}
+                      {arena?.market_regime?.regime || 'NEUTRAL'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-slate-500 whitespace-nowrap">Last Cycle</span>
                     <span className="font-mono text-[11px] text-slate-700 text-right whitespace-nowrap">
                       {autopilot.last_run_at ? (
@@ -743,20 +758,46 @@ export default function ArenaView({
                         </p>
                       )}
 
+                      {entry.lesson && (
+                        <p className="mt-1 text-[11px] text-indigo-700 bg-indigo-500/[0.06] border border-indigo-500/15 rounded-lg px-2 py-1">
+                          <span className="font-semibold">Lesson:</span> {entry.lesson}
+                        </p>
+                      )}
+
                       <AccordionGlide label="Technicals & Headlines">
                         <div className="pt-2 space-y-1.5 border-t border-slate-900/[0.06] mt-1.5">
                           <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-500">
                             {entry.rsi_14 !== null && entry.rsi_14 !== undefined && (
                               <span>RSI-14: {entry.rsi_14}</span>
                             )}
-                            {entry.sma_20 && (
+                            {(entry.ema_20 || entry.sma_20) && (
                               <span>
-                                SMA20: {formatCurrency(entry.sma_20, { market })}
+                                {entry.ema_20 ? '20EMA' : 'SMA20'}:{' '}
+                                {formatCurrency(entry.ema_20 || entry.sma_20, { market })}
                               </span>
+                            )}
+                            {entry.sma_200 && (
+                              <span>200SMA: {formatCurrency(entry.sma_200, { market })}</span>
+                            )}
+                            {entry.vwap && (
+                              <span>VWAP: {formatCurrency(entry.vwap, { market })}</span>
+                            )}
+                            {entry.stop_loss_price && (
+                              <span className="text-rose-600">
+                                SL: {formatCurrency(entry.stop_loss_price, { market })}
+                              </span>
+                            )}
+                            {entry.target_price && (
+                              <span className="text-emerald-600">
+                                Target: {formatCurrency(entry.target_price, { market })}
+                              </span>
+                            )}
+                            {entry.charges > 0 && (
+                              <span>Fee: {formatCurrency(entry.charges, { market })}</span>
                             )}
                             {entry.pe_ratio && <span>P/E: {entry.pe_ratio}</span>}
                             {entry.confidence && <span>Confidence: {entry.confidence}%</span>}
-                            {entry.score !== undefined && <span>Quant Score: {entry.score}/6</span>}
+                            {entry.score !== undefined && <span>Quant Score: {entry.score}</span>}
                             {entry.engine && <span>Engine: {entry.engine}</span>}
                           </div>
                           {Array.isArray(entry.headlines) && entry.headlines.length > 0 && (
