@@ -12,6 +12,7 @@ backend/portfolio.json
 backend/portfolio_us.json
 backend/auth_config.json
 backend/smartapi_config.json
+backend/telemetry.json
 agent/portfolio_ai.json
 agent/portfolio_python.json
 agent/portfolio_us_ai.json

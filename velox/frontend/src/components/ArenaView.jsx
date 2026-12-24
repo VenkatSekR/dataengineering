@@ -17,6 +17,7 @@ import {
   ScrollReveal,
   SpotlightCard,
   SquashSegmentedControl,
+  TactileToggle,
   VelocityTiltCard,
 } from './MotionPrimitives';
 import {
@@ -434,7 +435,7 @@ export default function ArenaView({
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-900/[0.07]">
                   <div className="flex items-center gap-2">
-                    <Bot className="h-4 w-4 text-indigo-600" />
+                    <Bot className="h-4 w-4 text-[#0066FF]" />
                     <div>
                       <h2 className="text-sm font-semibold text-slate-900">
                         Autopilot &amp; Brain
@@ -445,19 +446,23 @@ export default function ArenaView({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onToggleAutopilot(!autopilot.enabled, autopilot.interval_minutes, tradingStyle)
-                    }
-                    className={`animate-badge-pop rounded-full px-3 py-1 text-xs font-semibold border spring-transition ${
-                      autopilot.enabled
-                        ? 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30'
-                        : 'bg-slate-900/[0.05] text-slate-500 border-slate-900/[0.08]'
-                    }`}
-                  >
-                    {autopilot.enabled ? 'Autopilot ON' : 'Autopilot OFF'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        autopilot.enabled ? 'text-[#0066FF]' : 'text-slate-400'
+                      }`}
+                    >
+                      {autopilot.enabled ? 'ON' : 'OFF'}
+                    </span>
+                    <TactileToggle
+                      checked={Boolean(autopilot.enabled)}
+                      onChange={(next) =>
+                        onToggleAutopilot(next, autopilot.interval_minutes, tradingStyle)
+                      }
+                      label="Toggle Arena Autopilot"
+                      size="sm"
+                    />
+                  </div>
                 </div>
 
                 <div className="space-y-2">
@@ -607,7 +612,7 @@ export default function ArenaView({
                       <button
                         type="submit"
                         disabled={!keyInput.trim() || savingKey}
-                        className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+                        className="rounded-lg bg-[#0066FF] px-3 py-1 text-xs font-semibold text-white hover:bg-[#0055D6] disabled:opacity-40"
                       >
                         {savingKey ? 'Saving…' : 'Save Key'}
                       </button>
@@ -621,7 +626,7 @@ export default function ArenaView({
                   type="button"
                   onClick={handleRunBoth}
                   status={runStatus}
-                  tone="emerald"
+                  tone="blue"
                   idleLabel={
                     <span className="inline-flex items-center gap-1.5">
                       <Play className="h-3.5 w-3.5" />

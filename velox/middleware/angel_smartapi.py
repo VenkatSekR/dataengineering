@@ -11,6 +11,8 @@ from typing import Any
 
 import requests
 
+from backend.telemetry import telemetry_store
+
 logger = logging.getLogger("velox.smartapi")
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -178,9 +180,25 @@ class AngelSmartAPIClient:
 
         if records is None:
             logger.info("Downloading Angel One OpenAPIScripMaster.json (NSE filter)...")
-            resp = requests.get(SCRIP_MASTER_URL, timeout=25)
-            resp.raise_for_status()
-            raw_list = resp.json()
+            t0 = time.perf_counter()
+            try:
+                resp = requests.get(SCRIP_MASTER_URL, timeout=25)
+                resp.raise_for_status()
+                raw_list = resp.json()
+                telemetry_store.record_smartapi_call(
+                    endpoint="scrip_master",
+                    success=True,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    detail=f"{len(raw_list)} instruments",
+                )
+            except Exception as exc:
+                telemetry_store.record_smartapi_call(
+                    endpoint="scrip_master",
+                    success=False,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    error=str(exc),
+                )
+                raise
             records = []
             for item in raw_list:
                 exch = str(item.get("exch_seg") or "")
@@ -278,6 +296,7 @@ class AngelSmartAPIClient:
                 self._last_error = f"Invalid TOTP Base32 secret: {exc}"
             raise ValueError(self._last_error) from exc
 
+        t0 = time.perf_counter()
         try:
             smart_api = SmartConnect(api_key=eff_api)
             session = smart_api.generateSession(eff_cid, eff_pin, totp_code)
@@ -286,16 +305,34 @@ class AngelSmartAPIClient:
                 with self._lock:
                     self._last_error = str(msg)
                     self._connected = False
+                telemetry_store.record_smartapi_call(
+                    endpoint="login",
+                    success=False,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    error=str(msg),
+                )
                 raise ValueError(f"Angel One login failed: {msg}")
 
             jwt_token = str(session["data"]["jwtToken"])
             feed_token = str(smart_api.getfeedToken())
+            telemetry_store.record_smartapi_call(
+                endpoint="login",
+                success=True,
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                detail="Session + feed token active",
+            )
         except ValueError:
             raise
         except Exception as exc:
             with self._lock:
                 self._last_error = str(exc)
                 self._connected = False
+            telemetry_store.record_smartapi_call(
+                endpoint="login",
+                success=False,
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                error=str(exc),
+            )
             raise ValueError(f"Angel One connection error: {exc}") from exc
 
         self._ensure_scrip_master()
@@ -508,6 +545,7 @@ class AngelSmartAPIClient:
             with self._lock:
                 smart_api = self._smart_api
             if smart_api is not None and tokens:
+                t0 = time.perf_counter()
                 try:
                     resp = smart_api.getMarketData("FULL", {"NSE": tokens})
                     if not (resp or {}).get("status") and self._refresh_session_if_needed(resp):
@@ -516,6 +554,14 @@ class AngelSmartAPIClient:
                         resp = smart_api.getMarketData("FULL", {"NSE": tokens})
 
                     fetched = ((resp or {}).get("data") or {}).get("fetched") or []
+                    ok_rest = bool((resp or {}).get("status"))
+                    telemetry_store.record_smartapi_call(
+                        endpoint="quotes_rest",
+                        success=ok_rest,
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                        detail=f"{len(fetched)} quotes",
+                        error="" if ok_rest else str((resp or {}).get("message") or "Quote REST failed"),
+                    )
                     by_tok = {str(item.get("symbolToken") or ""): item for item in fetched}
                     for sym, info in rest_needed:
                         row = by_tok.get(info["token"])
@@ -550,6 +596,12 @@ class AngelSmartAPIClient:
                             "fetched_at": datetime.now(timezone.utc).isoformat(),
                         }
                 except Exception as exc:
+                    telemetry_store.record_smartapi_call(
+                        endpoint="quotes_rest",
+                        success=False,
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                        error=str(exc),
+                    )
                     logger.warning("SmartAPI batch quote error (falling back to Yahoo): %s", exc)
         return results
 
@@ -580,12 +632,22 @@ class AngelSmartAPIClient:
                 "fromdate": from_ist.strftime("%Y-%m-%d %H:%M"),
                 "todate": now_ist.strftime("%Y-%m-%d %H:%M"),
             }
+            t0 = time.perf_counter()
             resp = smart_api.getCandleData(params)
             self._last_hist_ts = time.time()
             if not (resp or {}).get("status") and self._refresh_session_if_needed(resp):
                 with self._lock:
                     smart_api = self._smart_api
                 resp = smart_api.getCandleData(params)
+            ok_hist = bool((resp or {}).get("status"))
+            rows_hist = (resp or {}).get("data") or []
+            telemetry_store.record_smartapi_call(
+                endpoint="history_candles",
+                success=ok_hist,
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                detail=f"{info['symbol']} {tf} ({len(rows_hist)} bars)",
+                error="" if ok_hist else str((resp or {}).get("message") or "Candle API failed"),
+            )
 
         rows = (resp or {}).get("data") or []
         if not rows:

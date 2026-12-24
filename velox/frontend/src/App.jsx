@@ -3,6 +3,7 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import ArenaView from './components/ArenaView';
 import HoldingsTabs from './components/HoldingsTabs';
 import LockScreen from './components/LockScreen';
+import MonitorView from './components/MonitorView';
 import PortfolioView from './components/PortfolioView';
 import ResetModal from './components/ResetModal';
 import SmartApiModal from './components/SmartApiModal';
@@ -32,7 +33,7 @@ const LIVE_PORTFOLIO_POLL_MS = 5000;
 const CLOSED_POLL_MS = 15000;
 const NAV_STORAGE_KEY = 'velox_nav_state_v2';
 const VALID_MARKETS = new Set(['IN', 'US']);
-const VALID_PAGES = new Set(['terminal', 'portfolio', 'arena']);
+const VALID_PAGES = new Set(['terminal', 'portfolio', 'arena', 'monitor']);
 const VALID_TFS = new Set(['1MIN', '1D', '1W', '1M', '1Y']);
 
 function emptyPortfolio(market = 'IN') {
@@ -209,6 +210,7 @@ export default function App() {
   });
 
   const [arena, setArena] = useState(null);
+  const [telemetry, setTelemetry] = useState(null);
   const [usdInrRate, setUsdInrRate] = useState(DEFAULT_USD_INR);
   const [presets, setPresets] = useState(
     initialNav.market === 'US' ? DEFAULT_US_PRESETS : DEFAULT_IN_PRESETS
@@ -379,6 +381,35 @@ export default function App() {
     }
   }, [authenticated]);
 
+  const fetchTelemetry = useCallback(async () => {
+    if (!authenticated) return;
+    try {
+      const res = await fetch('/api/telemetry', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (res.ok) setTelemetry(await res.json());
+    } catch {
+      // silent
+    }
+  }, [authenticated]);
+
+  const handleResetTelemetry = useCallback(async () => {
+    try {
+      const res = await fetch('/api/telemetry/reset', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        setTelemetry(await res.json());
+        pushToast('success', 'Telemetry Cleared', 'API & Bot run counters reset.');
+      }
+    } catch {
+      pushToast('error', 'Error', 'Failed to reset telemetry.');
+    }
+  }, [pushToast]);
+
   const fetchPresetsAndPortfolio = useCallback(async () => {
     if (!authenticated) return;
     const mkt = marketRef.current;
@@ -533,10 +564,12 @@ export default function App() {
       fetchPresetsAndPortfolio();
       if (activePage === 'arena') {
         fetchArena();
+      } else if (activePage === 'monitor') {
+        fetchTelemetry();
       }
     }, ms);
     return () => clearInterval(id);
-  }, [authenticated, marketClock.market_open, activePage, fetchPresetsAndPortfolio, fetchArena]);
+  }, [authenticated, marketClock.market_open, activePage, fetchPresetsAndPortfolio, fetchArena, fetchTelemetry]);
 
   const handleManualRefresh = useCallback(async () => {
     if (!authenticated) return;
@@ -546,6 +579,7 @@ export default function App() {
         fetchLiveQuoteOnly(marketRef.current, activeSymbolRef.current, { force: true }),
         fetchPresetsAndPortfolio(),
         activePage === 'arena' ? fetchArena() : Promise.resolve(),
+        activePage === 'monitor' ? fetchTelemetry() : Promise.resolve(),
       ]);
       if (activePage === 'terminal') {
         fetchSymbolData(marketRef.current, activeSymbolRef.current, timeframeRef.current, {
@@ -559,6 +593,7 @@ export default function App() {
     authenticated,
     activePage,
     fetchArena,
+    fetchTelemetry,
     fetchLiveQuoteOnly,
     fetchPresetsAndPortfolio,
     fetchSymbolData,
@@ -996,7 +1031,19 @@ export default function App() {
           lastSyncedAt={lastSyncedAt}
         />
 
-        {activePage === 'arena' ? (
+        {activePage === 'monitor' ? (
+          <MonitorView
+            market={market}
+            telemetry={telemetry}
+            onRefreshTelemetry={fetchTelemetry}
+            onResetTelemetry={handleResetTelemetry}
+            onOpenSmartApi={() => {
+              fetchSmartApiStatus();
+              setSmartApiOpen(true);
+            }}
+            onNavigateArena={() => setActivePage('arena')}
+          />
+        ) : activePage === 'arena' ? (
           <ArenaView
             market={market}
             usdInrRate={usdInrRate}

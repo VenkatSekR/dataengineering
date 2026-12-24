@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from backend.portfolio import PortfolioStore
+from backend.telemetry import telemetry_store
 
 from .risk_rules import (
     DAILY_LOSS_LIMIT_PCT,
@@ -249,10 +250,22 @@ def _build_gemini_prompt(
     )
 
 
+def get_gemini_cooldowns() -> dict[str, float]:
+    """Return remaining cooldown seconds per Gemini model."""
+    now = time.time()
+    with _ROUTER_LOCK:
+        return {
+            m: round(until - now, 1)
+            for m, until in _MODEL_COOLDOWN_UNTIL.items()
+            if until > now
+        }
+
+
 def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
     last_error: Exception | None = None
     for model in _ordered_candidate_models():
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        t0 = time.perf_counter()
         try:
             resp = requests.post(
                 endpoint,
@@ -266,12 +279,21 @@ def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
                 },
                 timeout=18,
             )
+            lat_ms = (time.perf_counter() - t0) * 1000.0
             if resp.status_code in (400, 404, 429, 503):
                 _mark_model_cooldown(model, resp.status_code, resp.text or "")
                 last_error = ValueError(f"{model} returned HTTP {resp.status_code}")
+                telemetry_store.record_gemini_call(
+                    model=model,
+                    success=False,
+                    status_code=resp.status_code,
+                    latency_ms=lat_ms,
+                    error=str(last_error),
+                )
                 continue
             resp.raise_for_status()
             data = resp.json()
+            usage = data.get("usageMetadata") or {}
             text = (
                 data.get("candidates", [{}])[0]
                 .get("content", {})
@@ -282,8 +304,24 @@ def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
             decisions = parsed.get("decisions", [])
             if not isinstance(decisions, list):
                 raise ValueError("Gemini returned invalid decisions format.")
+            telemetry_store.record_gemini_call(
+                model=model,
+                success=True,
+                status_code=resp.status_code,
+                latency_ms=lat_ms,
+                prompt_tokens=int(usage.get("promptTokenCount") or 0),
+                output_tokens=int(usage.get("candidatesTokenCount") or 0),
+                total_tokens=int(usage.get("totalTokenCount") or 0),
+            )
             return decisions, model
         except Exception as exc:
+            lat_ms = (time.perf_counter() - t0) * 1000.0
+            telemetry_store.record_gemini_call(
+                model=model,
+                success=False,
+                latency_ms=lat_ms,
+                error=str(exc),
+            )
             last_error = exc
             continue
     raise ValueError(f"All Gemini models unavailable ({last_error})")

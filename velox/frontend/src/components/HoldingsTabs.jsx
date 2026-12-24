@@ -73,7 +73,7 @@ export default function HoldingsTabs({
                 className="glass-pill flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800"
               >
                 <span className="underline-sweep">Full Portfolio &amp; Simulation</span>
-                <ArrowRight className="h-3.5 w-3.5 text-emerald-600" />
+                <ArrowRight className="h-3.5 w-3.5 text-[#0066FF]" />
               </button>
             )}
           </div>

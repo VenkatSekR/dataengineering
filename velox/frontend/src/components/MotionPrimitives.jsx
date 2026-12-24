@@ -195,13 +195,13 @@ export function SquashSegmentedControl({
       : activeTone === 'sell'
         ? 'bg-rose-500/15 border border-rose-500/35 shadow-[0_4px_14px_rgba(244,63,94,0.16)]'
         : activeTone === 'us'
-          ? 'bg-sky-500/15 border border-sky-500/35 shadow-[0_4px_14px_rgba(14,165,233,0.15)]'
-          : 'bg-white border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.08)]';
+          ? 'bg-[#0066FF]/12 border border-[#0066FF]/35 shadow-[0_4px_14px_rgba(0,102,255,0.16)]'
+          : 'bg-gradient-to-b from-white to-[#F2F5FA] border border-white shadow-[-2px_-2px_6px_rgba(255,255,255,0.9),2px_4px_10px_rgba(15,23,42,0.1)]';
 
   return (
     <div
       ref={containerRef}
-      className={`relative inline-flex items-center rounded-xl bg-slate-900/[0.055] p-1 border border-slate-900/[0.06] ${className}`}
+      className={`relative inline-flex items-center rounded-xl bg-[#E3E7F0] p-1 border border-white/75 shadow-[inset_2px_2px_5px_rgba(15,23,42,0.08),inset_-2px_-2px_5px_rgba(255,255,255,0.85)] ${className}`}
     >
       <div
         aria-hidden="true"
@@ -465,12 +465,16 @@ export function ProgressMorphButton({
   const isLoading = status === 'loading';
 
   const toneClasses = isSuccess
-    ? 'bg-emerald-600 text-white shadow-[0_8px_24px_rgba(5,150,105,0.25)]'
+    ? tone === 'blue'
+      ? 'bg-[#0066FF] text-white shadow-[0_8px_24px_rgba(0,102,255,0.28)]'
+      : 'bg-emerald-600 text-white shadow-[0_8px_24px_rgba(5,150,105,0.25)]'
     : disabled
       ? 'bg-slate-900/[0.06] text-slate-400 border border-slate-900/[0.06] cursor-not-allowed'
       : tone === 'rose'
         ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-[0_10px_28px_rgba(225,29,72,0.24)]'
-        : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-[0_10px_28px_rgba(5,150,105,0.24)]';
+        : tone === 'blue'
+          ? 'bg-[#0066FF] hover:bg-[#0055D6] text-white shadow-[0_10px_28px_rgba(0,102,255,0.26)]'
+          : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-[0_10px_28px_rgba(5,150,105,0.24)]';
 
   return (
     <MagneticButton
@@ -619,6 +623,87 @@ export function AccordionGlide({ label, children, defaultOpen = false }) {
       <div className="accordion-body" data-open={open}>
         <div className="accordion-inner">{children}</div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 11. TactileToggle: Deep recessed track + convex cap lit from 315° (Cobalt Blue ON state).
+ */
+export function TactileToggle({
+  checked = false,
+  onChange,
+  label = '',
+  size = 'md',
+  disabled = false,
+}) {
+  const isSm = size === 'sm';
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label || 'Toggle'}
+      disabled={disabled}
+      onClick={() => !disabled && onChange?.(!checked)}
+      className={`relative inline-flex shrink-0 items-center rounded-full p-0.5 transition-all duration-250 cubic-bezier(0.42,0,0.58,1) active:scale-[0.95] disabled:opacity-45 ${
+        isSm ? 'h-6 w-11' : 'h-7 w-[52px]'
+      } ${
+        checked
+          ? 'bg-gradient-to-b from-[#0052D4] to-[#0A84FF] shadow-[inset_0_2px_6px_rgba(0,25,85,0.45),0_1px_0_rgba(255,255,255,0.9)]'
+          : 'bg-[#DCE0EA] shadow-[inset_2.5px_2.5px_5px_rgba(15,23,42,0.16),inset_-2px_-2px_5px_rgba(255,255,255,0.85)]'
+      }`}
+    >
+      <span
+        className={`pointer-events-none block rounded-full bg-gradient-to-b from-[#FFFFFF] to-[#EAECEF] shadow-[0_2px_6px_rgba(15,23,42,0.28),inset_0_1px_1px_#FFFFFF] transition-transform duration-250 cubic-bezier(0.42,0,0.58,1) ${
+          isSm ? 'h-5 w-5' : 'h-6 w-6'
+        } ${
+          checked
+            ? isSm
+              ? 'translate-x-5'
+              : 'translate-x-6'
+            : 'translate-x-0'
+        }`}
+      />
+    </button>
+  );
+}
+
+/**
+ * 12. TactileCheckWell: Carved rounded well with Cobalt Blue checkmark rising from the recess.
+ */
+export function TactileCheckWell({ checked = true, tone = 'blue', size = 'sm' }) {
+  const dim = size === 'sm' ? 'h-6 w-6 rounded-lg' : 'h-7 w-7 rounded-xl';
+  const strokeColor =
+    tone === 'rose' ? 'text-rose-600' : tone === 'amber' ? 'text-amber-600' : 'text-[#0066FF]';
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center bg-[#E4E7F0] shadow-[inset_2.5px_2.5px_5px_rgba(15,23,42,0.14),inset_-2px_-2px_5px_rgba(255,255,255,0.9)] border border-white/70 ${dim}`}
+    >
+      {checked ? <Check className={`h-3.5 w-3.5 stroke-[2.75] ${strokeColor}`} /> : null}
+    </span>
+  );
+}
+
+/**
+ * 13. TactileProgressBar: Carved inset channel filled smoothly with Cobalt Blue bar.
+ */
+export function TactileProgressBar({ percent = 0, tone = 'blue', height = 'h-2.5' }) {
+  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+  const fill =
+    tone === 'rose'
+      ? 'from-rose-600 to-rose-400'
+      : tone === 'amber'
+        ? 'from-amber-600 to-amber-400'
+        : 'from-[#0052D4] to-[#0A84FF]';
+  return (
+    <div
+      className={`w-full ${height} overflow-hidden rounded-full bg-[#DFE3ED] p-[2px] shadow-[inset_2px_2px_4px_rgba(15,23,42,0.12),inset_-2px_-2px_4px_rgba(255,255,255,0.88)]`}
+    >
+      <div
+        style={{ width: `${clamped}%` }}
+        className={`h-full rounded-full bg-gradient-to-r ${fill} shadow-[0_1px_4px_rgba(0,102,255,0.3)] transition-all duration-300`}
+      />
     </div>
   );
 }

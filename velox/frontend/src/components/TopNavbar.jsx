@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Bot,
   CandlestickChart,
   ChevronDown,
@@ -46,6 +47,11 @@ const PAGE_OPTIONS = [
     value: 'arena',
     label: 'Arena',
     icon: <Bot className="h-3.5 w-3.5" />,
+  },
+  {
+    value: 'monitor',
+    label: 'Monitor',
+    icon: <Activity className="h-3.5 w-3.5" />,
   },
 ];
 
@@ -300,11 +306,11 @@ export default function TopNavbar({
             <div className="flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 pr-1">
                 <div
-                  className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/20 via-emerald-400/15 to-sky-400/20 border border-emerald-500/25 shadow-sm transition-all duration-200 ${
+                  className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-[#0066FF]/20 via-[#0A84FF]/15 to-sky-400/20 border border-[#0066FF]/25 shadow-sm transition-all duration-200 ${
                     scrolled ? 'h-8 w-8' : 'h-9 w-9'
                   }`}
                 >
-                  <Zap className="h-4 w-4 text-emerald-600" />
+                  <Zap className="h-4 w-4 text-[#0066FF]" />
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -316,7 +322,7 @@ export default function TopNavbar({
                       className={`animate-badge-pop rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider border whitespace-nowrap ${
                         market === 'US'
                           ? 'bg-sky-500/12 text-sky-700 border-sky-500/25'
-                          : 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25'
+                          : 'bg-[#0066FF]/10 text-[#0055D6] border-[#0066FF]/25'
                       }`}
                     >
                       {market === 'US' ? 'US 23/5' : 'NSE'}
@@ -337,7 +343,7 @@ export default function TopNavbar({
                   onClick={onOpenSmartApi}
                   aria-label="Angel One SmartAPI"
                   className={`glass-pill flex h-10 w-10 items-center justify-center rounded-xl ${
-                    smartApiStatus?.connected ? 'text-emerald-600' : 'text-slate-700'
+                    smartApiStatus?.connected ? 'text-[#0066FF]' : 'text-slate-700'
                   }`}
                 >
                   <PlugZap className="h-3.5 w-3.5" />
@@ -349,7 +355,7 @@ export default function TopNavbar({
                   className="glass-pill flex h-10 w-10 items-center justify-center rounded-xl text-slate-700"
                 >
                   <RefreshCw
-                    className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : ''}`}
+                    className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#0066FF]' : ''}`}
                   />
                 </button>
                 <button
@@ -568,7 +574,7 @@ export default function TopNavbar({
                 key={`${market}-${marketClock.market_status}`}
                 className={`animate-badge-pop inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full px-3 py-1 text-[11px] font-medium border ${
                   marketClock.market_open
-                    ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25'
+                    ? 'bg-[#0066FF]/10 text-[#0055D6] border-[#0066FF]/25'
                     : 'bg-slate-900/[0.045] text-slate-600 border-slate-900/[0.08]'
                 }`}
                 title={
@@ -579,7 +585,7 @@ export default function TopNavbar({
               >
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    marketClock.market_open ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                    marketClock.market_open ? 'bg-[#0066FF] animate-pulse' : 'bg-amber-500'
                   }`}
                 />
                 <span>{marketClockLabel(market, marketClock)}</span>
@@ -614,7 +620,7 @@ export default function TopNavbar({
               className="glass-pill flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-700"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : 'text-slate-500'}`}
+                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#0066FF]' : 'text-slate-500'}`}
               />
               <span>Refresh</span>
             </MagneticButton>
@@ -624,10 +630,10 @@ export default function TopNavbar({
               onClick={() => (accountMenuOpen ? closeAccountMenu() : setAccountMenuOpen(true))}
               className="glass-pill flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800"
             >
-              <Shield className={`h-3.5 w-3.5 ${smartApiStatus?.connected ? 'text-emerald-600' : 'text-slate-500'}`} />
+              <Shield className={`h-3.5 w-3.5 ${smartApiStatus?.connected ? 'text-[#0066FF]' : 'text-slate-500'}`} />
               <span>Account</span>
               {smartApiStatus?.connected && (
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="Angel One SmartAPI Connected" />
+                <span className="h-1.5 w-1.5 rounded-full bg-[#0066FF]" title="Angel One SmartAPI Connected" />
               )}
               <ChevronDown
                 className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${
@@ -652,11 +658,11 @@ export default function TopNavbar({
                   style={{ '--row-i': 0 }}
                 >
                   <span className="flex items-center gap-2.5">
-                    <PlugZap className={`h-3.5 w-3.5 ${smartApiStatus?.connected ? 'text-emerald-600' : 'text-sky-600'}`} />
+                    <PlugZap className={`h-3.5 w-3.5 ${smartApiStatus?.connected ? 'text-[#0066FF]' : 'text-sky-600'}`} />
                     <span>Angel One SmartAPI</span>
                   </span>
                   {smartApiStatus?.connected && (
-                    <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
+                    <span className="rounded-full bg-[#0066FF]/12 px-1.5 py-0.5 text-[9px] font-semibold text-[#0055D6]">
                       LIVE
                     </span>
                   )}

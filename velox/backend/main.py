@@ -17,8 +17,10 @@ if str(VELOX_ROOT) not in sys.path:
     sys.path.insert(0, str(VELOX_ROOT))
 
 from agent import ArenaManager  # noqa: E402
+from agent.ai_researcher import get_gemini_cooldowns  # noqa: E402
 from backend.auth import AUTH_COOKIE_NAME, SESSION_TTL_SECONDS, AuthManager  # noqa: E402
 from backend.portfolio import DEFAULT_STARTING_BALANCE, PortfolioStore  # noqa: E402
+from backend.telemetry import telemetry_store  # noqa: E402
 from middleware import (  # noqa: E402
     PRESET_STOCKS,
     US_PRESET_STOCKS,
@@ -416,6 +418,25 @@ def update_arena_config(payload: ArenaConfigRequest, market: str = Query(default
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/telemetry")
+def get_telemetry():
+    in_state = arena_manager.get_arena_state()
+    us_state = arena_us_manager.get_arena_state()
+    return telemetry_store.get_snapshot(
+        smartapi_status=smartapi_client.get_status(),
+        gemini_cooldowns=get_gemini_cooldowns(),
+        gemini_configured=bool(in_state.get("gemini_configured") or us_state.get("gemini_configured")),
+        arena_in_autopilot=in_state.get("autopilot"),
+        arena_us_autopilot=us_state.get("autopilot"),
+    )
+
+
+@app.post("/api/telemetry/reset")
+def reset_telemetry():
+    telemetry_store.reset_stats()
+    return get_telemetry()
 
 
 # Serve built React frontend if present

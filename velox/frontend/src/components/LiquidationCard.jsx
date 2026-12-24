@@ -64,8 +64,8 @@ export default function LiquidationCard({
           {/* Header */}
           <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-900/[0.07]">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/12 border border-emerald-500/25">
-                {icon || <Landmark className="h-4 w-4 text-emerald-700" />}
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0066FF]/12 border border-[#0066FF]/25">
+                {icon || <Landmark className="h-4 w-4 text-[#0066FF]" />}
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
@@ -99,9 +99,9 @@ export default function LiquidationCard({
           <div className={`grid grid-cols-1 gap-3 ${compact ? '' : 'lg:grid-cols-12'}`}>
             <div className={compact ? '' : 'lg:col-span-5'}>
               <VelocityTiltCard maxTilt={2.6} className="h-full">
-                <div className="glass-subpanel rounded-2xl p-3.5 sm:p-4 h-full flex flex-col justify-between gap-2.5 border border-emerald-500/20 bg-emerald-500/[0.04]">
+                <div className="glass-subpanel rounded-2xl p-3.5 sm:p-4 h-full flex flex-col justify-between gap-2.5 border border-[#0066FF]/25 bg-[#0066FF]/[0.045]">
                   <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#0055D6]">
                       Total Liquid Credit to Bank (After Fees)
                     </div>
                     <div className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 tabular-nums">
@@ -211,7 +211,7 @@ export default function LiquidationCard({
                     <span className="text-slate-800">
                       Post-Tax Take-Home ({estStcg > 0 ? 'After Tax Est.' : '0 Tax / Loss'})
                     </span>
-                    <span className="font-mono text-emerald-700 tabular-nums">
+                    <span className="font-mono text-[#0066FF] tabular-nums">
                       {formatCurrency(postTaxBank, { market })}
                       {isUS && (
                         <span className="ml-1.5 text-[10px] font-normal text-slate-500">

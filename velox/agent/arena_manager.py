@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from backend.portfolio import DEFAULT_STARTING_BALANCE, PortfolioStore
+from backend.telemetry import telemetry_store
 from middleware.api_bridge import enrich_portfolio
 from middleware.market import (
     MarketDataService,
@@ -87,6 +88,7 @@ class ArenaManager:
         )
         self._config = self._load_config()
         self._logs: list[dict[str, Any]] = self._load_logs()
+        telemetry_store.seed_runs_from_logs_if_empty(self.market, self._logs)
         last_dt = _parse_iso_dt(self._config.get("last_run_at"))
         self._last_autopilot_ts: float = last_dt.timestamp() if last_dt else 0.0
         self._scheduler_stop = threading.Event()
@@ -280,7 +282,16 @@ class ArenaManager:
 
             research_items = self._collector.collect(watchlist, market=self.market)
             if not research_items:
-                raise ValueError(f"Unable to collect {self.market} market research data right now.")
+                err_msg = f"Unable to collect {self.market} market research data right now."
+                for comp in (("ai", "python") if target == "all" else (target,)):
+                    telemetry_store.record_bot_run(
+                        market=self.market,
+                        competitor=comp,  # type: ignore[arg-type]
+                        trading_style=trading_style,
+                        success=False,
+                        error=err_msg,
+                    )
+                raise ValueError(err_msg)
             regime = self._collector.get_market_regime(self.market)
 
             now_iso = _now_ist_iso()
@@ -288,36 +299,70 @@ class ArenaManager:
             new_lessons: list[str] = []
 
             if target in ("all", "ai"):
-                ai_res = run_ai_research_cycle(
-                    self.ai_store,
-                    research_items,
-                    api_key=gemini_key,
-                    market=self.market,
-                    market_regime=regime,
-                    lessons=lessons,
-                    trading_style=trading_style,
-                )
-                with self._lock:
-                    self._config["last_ai_engine"] = ai_res["engine"]
-                for dec in ai_res["decisions"]:
-                    new_logs.append({**dec, "engine": ai_res["engine"], "timestamp": now_iso})
-                    if dec.get("lesson"):
-                        new_lessons.append(str(dec["lesson"]))
+                try:
+                    ai_res = run_ai_research_cycle(
+                        self.ai_store,
+                        research_items,
+                        api_key=gemini_key,
+                        market=self.market,
+                        market_regime=regime,
+                        lessons=lessons,
+                        trading_style=trading_style,
+                    )
+                    with self._lock:
+                        self._config["last_ai_engine"] = ai_res["engine"]
+                    for dec in ai_res["decisions"]:
+                        new_logs.append({**dec, "engine": ai_res["engine"], "timestamp": now_iso})
+                        if dec.get("lesson"):
+                            new_lessons.append(str(dec["lesson"]))
+                    telemetry_store.record_bot_run(
+                        market=self.market,
+                        competitor="ai",
+                        trading_style=trading_style,
+                        success=True,
+                        orders_executed=len(ai_res.get("orders") or []),
+                    )
+                except Exception as exc:
+                    telemetry_store.record_bot_run(
+                        market=self.market,
+                        competitor="ai",
+                        trading_style=trading_style,
+                        success=False,
+                        error=str(exc),
+                    )
+                    raise
 
             if target in ("all", "python"):
-                py_res = run_python_quant_cycle(
-                    self.python_store,
-                    research_items,
-                    market=self.market,
-                    market_regime=regime,
-                    trading_style=trading_style,
-                )
-                with self._lock:
-                    self._config["last_python_engine"] = py_res["engine"]
-                for dec in py_res["decisions"]:
-                    new_logs.append({**dec, "engine": py_res["engine"], "timestamp": now_iso})
-                    if dec.get("lesson"):
-                        new_lessons.append(str(dec["lesson"]))
+                try:
+                    py_res = run_python_quant_cycle(
+                        self.python_store,
+                        research_items,
+                        market=self.market,
+                        market_regime=regime,
+                        trading_style=trading_style,
+                    )
+                    with self._lock:
+                        self._config["last_python_engine"] = py_res["engine"]
+                    for dec in py_res["decisions"]:
+                        new_logs.append({**dec, "engine": py_res["engine"], "timestamp": now_iso})
+                        if dec.get("lesson"):
+                            new_lessons.append(str(dec["lesson"]))
+                    telemetry_store.record_bot_run(
+                        market=self.market,
+                        competitor="python",
+                        trading_style=trading_style,
+                        success=True,
+                        orders_executed=len(py_res.get("orders") or []),
+                    )
+                except Exception as exc:
+                    telemetry_store.record_bot_run(
+                        market=self.market,
+                        competitor="python",
+                        trading_style=trading_style,
+                        success=False,
+                        error=str(exc),
+                    )
+                    raise
 
             new_logs.sort(key=lambda d: (0 if d.get("executed") else 1))
 

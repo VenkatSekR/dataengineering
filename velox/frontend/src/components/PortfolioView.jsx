@@ -29,12 +29,12 @@ import {
 } from '../utils/formatters';
 
 const ALLOCATION_COLORS = [
-  'bg-emerald-500',
+  'bg-[#0066FF]',
   'bg-sky-500',
   'bg-indigo-500',
   'bg-amber-500',
   'bg-rose-500',
-  'bg-teal-500',
+  'bg-cyan-500',
 ];
 
 const LEDGER_FILTERS = [
@@ -270,7 +270,7 @@ export default function PortfolioView({
             <h1 className="text-sm sm:text-base font-semibold text-slate-900">
               My Human Portfolio ({market === 'US' ? 'US 23/5' : 'India NSE'})
             </h1>
-            <span className="rounded-full bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+            <span className="rounded-full bg-[#0066FF]/10 border border-[#0066FF]/25 px-2 py-0.5 text-[10px] font-semibold text-[#0055D6]">
               Personal Account
             </span>
           </div>
@@ -434,8 +434,8 @@ export default function PortfolioView({
             <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col h-full">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-900/[0.07]">
                 <div className="flex items-center gap-2">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/12 border border-emerald-500/20">
-                    <TrendingUp className="h-4 w-4 text-emerald-600" />
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0066FF]/12 border border-[#0066FF]/25">
+                    <TrendingUp className="h-4 w-4 text-[#0066FF]" />
                   </div>
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900">

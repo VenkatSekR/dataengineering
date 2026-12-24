@@ -385,14 +385,14 @@ export default function TradingChart({
                   className="inline-flex items-center gap-1 text-[10px] text-slate-500"
                   title="Syncing live market data in background"
                 >
-                  <Activity className="h-3 w-3 text-emerald-600 animate-pulse" />
+                  <Activity className="h-3 w-3 text-[#0066FF] animate-pulse" />
                   Live
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               {quote?.name || shortTicker(symbol)} · {marketLabel} ·{' '}
-              <span className={marketClock?.market_open ? 'text-emerald-600 font-medium' : 'text-slate-500'}>
+              <span className={marketClock?.market_open ? 'text-[#0066FF] font-medium' : 'text-slate-500'}>
                 {feedLabel}
               </span>
             </p>
