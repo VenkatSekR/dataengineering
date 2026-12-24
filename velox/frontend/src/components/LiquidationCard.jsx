@@ -33,7 +33,7 @@ export default function LiquidationCard({
   const netCreditBank = Number(s.net_credit_to_bank ?? cashBal);
   const estStcg = Number(s.est_stcg_tax ?? 0);
   const postTaxBank = Number(s.post_tax_bank_credit ?? netCreditBank);
-  const taxRatePct = Number(s.tax_rate_pct ?? (isUS ? 22 : 20));
+  const taxBreakdown = s.tax_breakdown || {};
   const ded = s.deductions || {};
   const totalDed = Number(ded.total ?? 0);
   const perHolding = s.per_holding || [];
@@ -177,14 +177,40 @@ export default function LiquidationCard({
                 <div className="border-t border-slate-900/[0.06] pt-2 mt-1 space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-slate-500">
-                      Est. STCG Tax ({taxRatePct}% if Profit, 0 if Loss)
+                      Short-Term Tax (STCG &lt;1Y · {taxBreakdown.stcg_rate_pct ?? (isUS ? 22 : 20)}%)
                     </span>
-                    <span className={`font-mono tabular-nums ${estStcg > 0 ? 'text-amber-700 font-medium' : 'text-slate-400'}`}>
-                      {estStcg > 0 ? `-${formatCurrency(estStcg, { market })}` : `${formatCurrency(0, { market })} (Loss/Flat)`}
+                    <span className={`font-mono tabular-nums ${Number(taxBreakdown.stcg_tax ?? 0) > 0 ? 'text-amber-700 font-medium' : 'text-slate-400'}`}>
+                      {Number(taxBreakdown.stcg_tax ?? 0) > 0
+                        ? `-${formatCurrency(taxBreakdown.stcg_tax, { market })}`
+                        : `${formatCurrency(0, { market })}`}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span className="text-slate-800">Post-Tax Bank Take-Home</span>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-500">
+                      Long-Term Tax (LTCG ≥1Y · {taxBreakdown.ltcg_rate_pct ?? (isUS ? 15 : 12.5)}%{!isUS ? ' > ₹1.25L' : ''})
+                    </span>
+                    <span className={`font-mono tabular-nums ${Number(taxBreakdown.ltcg_tax ?? 0) > 0 ? 'text-amber-700 font-medium' : 'text-slate-400'}`}>
+                      {Number(taxBreakdown.ltcg_tax ?? 0) > 0
+                        ? `-${formatCurrency(taxBreakdown.ltcg_tax, { market })}`
+                        : `${formatCurrency(0, { market })}`}
+                    </span>
+                  </div>
+                  {(Number(s.intraday_count ?? 0) > 0 || Number(taxBreakdown.intraday_tax ?? 0) > 0) && (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500">
+                        Intraday Speculative Tax ({taxBreakdown.intraday_rate_pct ?? (isUS ? 22 : 30)}%)
+                      </span>
+                      <span className={`font-mono tabular-nums ${Number(taxBreakdown.intraday_tax ?? 0) > 0 ? 'text-amber-700 font-medium' : 'text-slate-400'}`}>
+                        {Number(taxBreakdown.intraday_tax ?? 0) > 0
+                          ? `-${formatCurrency(taxBreakdown.intraday_tax, { market })}`
+                          : `${formatCurrency(0, { market })}`}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between text-xs font-semibold pt-0.5">
+                    <span className="text-slate-800">
+                      Post-Tax Take-Home ({estStcg > 0 ? 'After Tax Est.' : '0 Tax / Loss'})
+                    </span>
                     <span className="font-mono text-emerald-700 tabular-nums">
                       {formatCurrency(postTaxBank, { market })}
                       {isUS && (
@@ -228,7 +254,9 @@ export default function LiquidationCard({
                           <td className="py-2 pr-2 font-semibold text-slate-900">
                             <span className="underline-sweep">{shortTicker(row.ticker)}</span>
                             <span className="ml-1.5 rounded bg-slate-900/[0.05] px-1 py-0.5 text-[9px] font-mono text-slate-500">
-                              {row.product === 'INTRADAY' ? `MIS ${row.direction}` : 'CNC'}
+                              {row.product === 'INTRADAY'
+                                ? `MIS ${row.direction}`
+                                : `CNC · ${row.tax_bucket || 'STCG'}`}
                             </span>
                           </td>
                           <td className="py-2 px-2 text-right font-mono text-slate-700 tabular-nums">

@@ -231,6 +231,18 @@ def enrich_portfolio(
     }
 
 
+def _holding_days(raw_date: str | None) -> int:
+    if not raw_date:
+        return 0
+    try:
+        dt = datetime.fromisoformat(str(raw_date))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0, (datetime.now(timezone.utc) - dt.astimezone(timezone.utc)).days)
+    except ValueError:
+        return 0
+
+
 def _compute_liquidation_summary(
     *,
     market: str,
@@ -244,7 +256,9 @@ def _compute_liquidation_summary(
     enriched_positions: list[dict],
     enriched_intraday: list[dict],
 ) -> dict:
-    """Calculate live total liquid credit to bank if all current holdings are sold now."""
+    """Calculate live total liquid credit to bank if all current holdings are sold now,
+    separating Intraday (MIS), Short-Term Delivery (<365d), and Long-Term Delivery (>=365d).
+    """
     curr = "$" if market == "US" else "₹"
     totals = {
         "brokerage": 0.0,
@@ -257,18 +271,25 @@ def _compute_liquidation_summary(
         "sec_taf": 0.0,
     }
     per_holding: list[dict] = []
+    bucket_pnls = {"INTRADAY": 0.0, "STCG": 0.0, "LTCG": 0.0}
 
     for pos in enriched_positions:
         mv = float(pos["market_value"])
         bd = calculate_charge_breakdown("SELL", mv, currency_symbol=curr, product="DELIVERY")
         for k in totals:
             totals[k] += bd[k]
+        days_held = _holding_days(pos.get("date"))
+        tax_bucket = "LTCG" if days_held >= 365 else "STCG"
+        net_pos_pnl = round(float(pos["unrealized_pnl"]) - bd["total"], 2)
+        bucket_pnls[tax_bucket] += net_pos_pnl
         per_holding.append(
             {
                 "ticker": pos["ticker"],
                 "name": pos["name"],
                 "product": "DELIVERY",
                 "direction": "LONG",
+                "days_held": days_held,
+                "tax_bucket": tax_bucket,
                 "quantity": pos["quantity"],
                 "cost_basis": pos["cost_basis"],
                 "gross_proceeds": mv,
@@ -287,12 +308,16 @@ def _compute_liquidation_summary(
         for k in totals:
             totals[k] += bd[k]
         gross_release = round(float(pos["margin_blocked"]) + float(pos["unrealized_pnl"]), 2)
+        net_pos_pnl = round(float(pos["unrealized_pnl"]) - bd["total"], 2)
+        bucket_pnls["INTRADAY"] += net_pos_pnl
         per_holding.append(
             {
                 "ticker": pos["ticker"],
                 "name": pos["name"],
                 "product": "INTRADAY",
                 "direction": pos.get("direction", "LONG"),
+                "days_held": 0,
+                "tax_bucket": "INTRADAY",
                 "quantity": pos["quantity"],
                 "cost_basis": pos["margin_blocked"],
                 "gross_proceeds": gross_release,
@@ -312,13 +337,37 @@ def _compute_liquidation_summary(
     net_credit_to_bank = round(max(0.0, cash_balance + net_holdings_proceeds), 2)
     net_pnl_after_deductions = round(unrealized_pnl_total - total_deductions, 2)
 
-    tax_rate_pct = 22 if market == "US" else 20
-    est_stcg_tax = (
-        round(net_pnl_after_deductions * (tax_rate_pct / 100.0), 2)
-        if net_pnl_after_deductions > 0
-        else 0.0
-    )
-    post_tax_bank_credit = round(max(0.0, net_credit_to_bank - est_stcg_tax), 2)
+    intraday_rate = 30.0 if market == "IN" else 22.0
+    stcg_rate = 20.0 if market == "IN" else 22.0
+    ltcg_rate = 12.5 if market == "IN" else 15.0
+    ltcg_exemption = 125000.0 if market == "IN" else 0.0
+
+    # Capital gains & intraday tax apply only on net gains (overall net loss => ₹0 / $0 tax)
+    intraday_pnl = round(bucket_pnls["INTRADAY"], 2)
+    stcg_pnl = round(bucket_pnls["STCG"], 2)
+    ltcg_pnl = round(bucket_pnls["LTCG"], 2)
+
+    if net_pnl_after_deductions <= 0:
+        intraday_tax = 0.0
+        stcg_tax = 0.0
+        ltcg_tax = 0.0
+    else:
+        raw_intra_tax = round(max(0.0, intraday_pnl) * (intraday_rate / 100.0), 2)
+        raw_stcg_tax = round(max(0.0, stcg_pnl) * (stcg_rate / 100.0), 2)
+        raw_ltcg_tax = round(max(0.0, ltcg_pnl - ltcg_exemption) * (ltcg_rate / 100.0), 2)
+        # Cap total estimated tax proportionally if one bucket's loss offsets another bucket's gain
+        raw_sum = raw_intra_tax + raw_stcg_tax + raw_ltcg_tax
+        if raw_sum > 0:
+            positive_sum = max(0.0, intraday_pnl) + max(0.0, stcg_pnl) + max(0.0, ltcg_pnl - ltcg_exemption)
+            scale = min(1.0, net_pnl_after_deductions / positive_sum) if positive_sum > 0 else 1.0
+            intraday_tax = round(raw_intra_tax * scale, 2)
+            stcg_tax = round(raw_stcg_tax * scale, 2)
+            ltcg_tax = round(raw_ltcg_tax * scale, 2)
+        else:
+            intraday_tax = stcg_tax = ltcg_tax = 0.0
+
+    est_total_tax = round(intraday_tax + stcg_tax + ltcg_tax, 2)
+    post_tax_bank_credit = round(max(0.0, net_credit_to_bank - est_total_tax), 2)
     status = (
         "PROFIT"
         if net_pnl_after_deductions > 0.005
@@ -345,8 +394,21 @@ def _compute_liquidation_summary(
         "net_holdings_proceeds": net_holdings_proceeds,
         "net_pnl_after_deductions": net_pnl_after_deductions,
         "net_credit_to_bank": net_credit_to_bank,
-        "tax_rate_pct": tax_rate_pct,
-        "est_stcg_tax": est_stcg_tax,
+        "tax_rate_pct": stcg_rate,
+        "est_stcg_tax": est_total_tax,
+        "tax_breakdown": {
+            "intraday_net_pnl": intraday_pnl,
+            "intraday_rate_pct": intraday_rate,
+            "intraday_tax": intraday_tax,
+            "stcg_net_pnl": stcg_pnl,
+            "stcg_rate_pct": stcg_rate,
+            "stcg_tax": stcg_tax,
+            "ltcg_net_pnl": ltcg_pnl,
+            "ltcg_rate_pct": ltcg_rate,
+            "ltcg_exemption": ltcg_exemption,
+            "ltcg_tax": ltcg_tax,
+            "total_tax": est_total_tax,
+        },
         "post_tax_bank_credit": post_tax_bank_credit,
         "status": status,
         "per_holding": per_holding,
