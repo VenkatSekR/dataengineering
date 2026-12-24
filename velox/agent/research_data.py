@@ -176,7 +176,11 @@ class ResearchCollector:
         mkt = normalize_market(market)
         symbol = normalize_symbol(raw_symbol, mkt)
         quote = self._market.get_quote(symbol, market=mkt)
-        resolved = quote.get("resolved_symbol") or symbol
+        resolved = str(quote.get("resolved_symbol") or symbol)
+        if mkt == "IN" and resolved.endswith("-EQ"):
+            resolved = f"{resolved[:-3]}.NS"
+        elif mkt == "IN" and resolved.upper() in ("NIFTY 50", "NIFTY"):
+            resolved = "^NSEI"
 
         ticker = yf.Ticker(resolved)
         df = ticker.history(period="1y", interval="1d", auto_adjust=False)
