@@ -29,7 +29,9 @@ def configure_middleware(app: FastAPI, auth_manager: AuthManager) -> None:
         CORSMiddleware,
         allow_origin_regex=(
             r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|"
-            r"10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$"
+            r"10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|"
+            r"100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|"
+            r"[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.ts\.net)(:\d+)?$"
         ),
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],

@@ -103,6 +103,54 @@ start_server() {
   echo ""
 }
 
+find_tailscale() {
+  if command -v tailscale >/dev/null 2>&1; then
+    command -v tailscale
+  elif [[ -x "/Applications/Tailscale.app/Contents/MacOS/Tailscale" ]]; then
+    echo "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+  else
+    return 1
+  fi
+}
+
+start_tailscale() {
+  local ts_bin
+  if ! ts_bin="$(find_tailscale)"; then
+    echo "Tailscale is not installed yet."
+    echo "Install it via Mac App Store ('Tailscale') or: brew install --cask tailscale-app"
+    exit 1
+  fi
+
+  start_server
+
+  if ! "$ts_bin" status >/dev/null 2>&1; then
+    if [[ -d "/Applications/Tailscale.app" ]]; then
+      open -a Tailscale
+      echo "Opening Tailscale app — sign in via the Tailscale menu bar icon, then re-run: ./velox.sh tailscale"
+      exit 0
+    fi
+    echo "Tailscale is not connected. Sign in or run: $ts_bin up"
+    exit 1
+  fi
+
+  local ts_ip ts_dns
+  ts_ip="$("$ts_bin" ip -4 2>/dev/null | head -n 1 || true)"
+  ts_dns="$("$ts_bin" status --json 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print((d.get('Self',{}).get('DNSName') or '').rstrip('.'))" 2>/dev/null || true)"
+
+  echo "Tailscale Private Access (Mac & iPhone over WiFi or 5G):"
+  if [[ -n "$ts_ip" ]]; then
+    echo "  Direct URL: http://$ts_ip:$PORT"
+  fi
+  if [[ -n "$ts_dns" ]]; then
+    if "$ts_bin" serve --bg "$PORT" >/dev/null 2>&1; then
+      echo "  HTTPS URL:  https://$ts_dns"
+    else
+      echo "  MagicDNS:   http://$ts_dns:$PORT"
+    fi
+  fi
+  echo ""
+}
+
 start_tunnel() {
   if ! command -v cloudflared >/dev/null 2>&1; then
     echo "Error: cloudflared is not installed (brew install cloudflared)."
@@ -201,6 +249,16 @@ show_status() {
     echo "Velox Server:      STOPPED"
   fi
 
+  local ts_bin ts_ip
+  if ts_bin="$(find_tailscale 2>/dev/null)"; then
+    ts_ip="$("$ts_bin" ip -4 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$ts_ip" ]]; then
+      echo "Tailscale IP:      RUNNING (http://$ts_ip:$PORT)"
+    else
+      echo "Tailscale:         INSTALLED (Not connected)"
+    fi
+  fi
+
   if is_running "$TUNNEL_PID_FILE"; then
     local cf_url
     cf_url="$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$TUNNEL_LOG" 2>/dev/null | head -n 1 || true)"
@@ -213,6 +271,9 @@ show_status() {
 case "${1:-}" in
   start)
     start_server
+    ;;
+  tailscale|ts)
+    start_tailscale
     ;;
   tunnel)
     start_tunnel
@@ -249,13 +310,14 @@ case "${1:-}" in
     echo "Usage: ./velox.sh <command>"
     echo ""
     echo "Commands:"
-    echo "  start    Start Velox locally (Mac + iPhone Wi-Fi)"
-    echo "  tunnel   Start Velox + Cloudflare HTTPS tunnel (Mac & iPhone anywhere)"
-    echo "  stop     Stop Velox server and Cloudflare tunnel"
-    echo "  toggle   Start if stopped, or stop if already running"
-    echo "  restart  Restart Velox server"
-    echo "  status   Show running status and active URLs"
-    echo "  build    Rebuild the frontend production bundle"
+    echo "  start      Start Velox locally (Mac + iPhone Wi-Fi)"
+    echo "  tailscale  Start Velox over private Tailscale mesh (Mac & iPhone anywhere)"
+    echo "  tunnel     Start Velox + Cloudflare HTTPS tunnel (legacy fallback)"
+    echo "  stop       Stop Velox server and Cloudflare tunnel"
+    echo "  toggle     Start if stopped, or stop if already running"
+    echo "  restart    Restart Velox server"
+    echo "  status     Show running status and active URLs"
+    echo "  build      Rebuild the frontend production bundle"
     exit 1
     ;;
 esac
