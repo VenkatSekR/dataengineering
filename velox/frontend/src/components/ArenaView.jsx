@@ -9,6 +9,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import AnimatedNumber from './AnimatedNumber';
+import LiquidationCard from './LiquidationCard';
 import {
   AccordionGlide,
   MagneticButton,
@@ -771,8 +772,46 @@ export default function ArenaView({
         </section>
       </ScrollReveal>
 
-      {/* 4. Live Market Research & Decision Feed (Filter Reflow + Accordion Glide) */}
+      {/* 3.5 Bot Sell-Off Liquidation & Bank Credit Breakdown */}
       <ScrollReveal index={3}>
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Bot Instant Sell-Off Payout (Live Credit to Bank After Deductions)
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Live net liquidation proceeds if each bot exits all current Delivery &amp; MIS holdings right now (Profit or Loss)
+              </p>
+            </div>
+          </div>
+          <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+            <LiquidationCard
+              market={market}
+              usdInrRate={usdInrRate}
+              title="Velox AI Agent · Liquidation Payout"
+              subtitle="Cash + Sell Proceeds − Brokerage, STT, Exch/SEBI, GST & DP"
+              icon={COMPETITOR_META.ai.icon}
+              summary={competitors?.ai?.liquidation_summary}
+              compact
+              onSelectSymbol={onSelectStockInTerminal}
+            />
+            <LiquidationCard
+              market={market}
+              usdInrRate={usdInrRate}
+              title="Python Quant · Liquidation Payout"
+              subtitle="Cash + Sell Proceeds − Brokerage, STT, Exch/SEBI, GST & DP"
+              icon={COMPETITOR_META.python.icon}
+              summary={competitors?.python?.liquidation_summary}
+              compact
+              onSelectSymbol={onSelectStockInTerminal}
+            />
+          </section>
+        </div>
+      </ScrollReveal>
+
+      {/* 4. Live Market Research & Decision Feed (Filter Reflow + Accordion Glide) */}
+      <ScrollReveal index={4}>
         <SpotlightCard>
           <section className="glass-panel rounded-2xl p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-900/[0.07]">

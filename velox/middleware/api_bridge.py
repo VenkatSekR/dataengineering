@@ -8,6 +8,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.portfolio import calculate_charge_breakdown
+
 from .market import MarketDataService
 
 if TYPE_CHECKING:
@@ -184,6 +186,18 @@ def enrich_portfolio(
     )
 
     orders = snapshot.get("orders", [])
+    liquidation_summary = _compute_liquidation_summary(
+        market="US" if str(market).upper() == "US" else "IN",
+        cash_balance=cash_balance,
+        invested_value=invested_value,
+        market_value=market_value,
+        intraday_margin_used=intraday_margin_used,
+        intraday_unrealized_pnl=intraday_unrealized_pnl,
+        total_equity=total_equity,
+        unrealized_pnl_total=unrealized_pnl_total,
+        enriched_positions=enriched_positions,
+        enriched_intraday=enriched_intraday,
+    )
     simulation = _compute_simulation_analytics(
         starting_balance=starting_balance,
         cash_balance=cash_balance,
@@ -211,8 +225,131 @@ def enrich_portfolio(
         "positions": enriched_positions,
         "intraday_positions": enriched_intraday,
         "orders": orders,
+        "liquidation_summary": liquidation_summary,
         "simulation": simulation,
         "updated_at": snapshot.get("updated_at"),
+    }
+
+
+def _compute_liquidation_summary(
+    *,
+    market: str,
+    cash_balance: float,
+    invested_value: float,
+    market_value: float,
+    intraday_margin_used: float,
+    intraday_unrealized_pnl: float,
+    total_equity: float,
+    unrealized_pnl_total: float,
+    enriched_positions: list[dict],
+    enriched_intraday: list[dict],
+) -> dict:
+    """Calculate live total liquid credit to bank if all current holdings are sold now."""
+    curr = "$" if market == "US" else "₹"
+    totals = {
+        "brokerage": 0.0,
+        "stt": 0.0,
+        "exchange_sebi": 0.0,
+        "gst": 0.0,
+        "stamp_duty": 0.0,
+        "dp_charge": 0.0,
+        "spread_cost": 0.0,
+        "sec_taf": 0.0,
+    }
+    per_holding: list[dict] = []
+
+    for pos in enriched_positions:
+        mv = float(pos["market_value"])
+        bd = calculate_charge_breakdown("SELL", mv, currency_symbol=curr, product="DELIVERY")
+        for k in totals:
+            totals[k] += bd[k]
+        per_holding.append(
+            {
+                "ticker": pos["ticker"],
+                "name": pos["name"],
+                "product": "DELIVERY",
+                "direction": "LONG",
+                "quantity": pos["quantity"],
+                "cost_basis": pos["cost_basis"],
+                "gross_proceeds": mv,
+                "unrealized_pnl": pos["unrealized_pnl"],
+                "unrealized_pnl_pct": pos["unrealized_pnl_pct"],
+                "deductions": bd["total"],
+                "net_credit": round(mv - bd["total"], 2),
+                "breakdown": bd,
+            }
+        )
+
+    for pos in enriched_intraday:
+        notional = float(pos["market_value"])
+        close_side = "SELL" if pos.get("direction", "LONG") == "LONG" else "BUY"
+        bd = calculate_charge_breakdown(close_side, notional, currency_symbol=curr, product="INTRADAY")
+        for k in totals:
+            totals[k] += bd[k]
+        gross_release = round(float(pos["margin_blocked"]) + float(pos["unrealized_pnl"]), 2)
+        per_holding.append(
+            {
+                "ticker": pos["ticker"],
+                "name": pos["name"],
+                "product": "INTRADAY",
+                "direction": pos.get("direction", "LONG"),
+                "quantity": pos["quantity"],
+                "cost_basis": pos["margin_blocked"],
+                "gross_proceeds": gross_release,
+                "unrealized_pnl": pos["unrealized_pnl"],
+                "unrealized_pnl_pct": pos["unrealized_pnl_pct"],
+                "deductions": bd["total"],
+                "net_credit": round(gross_release - bd["total"], 2),
+                "breakdown": bd,
+            }
+        )
+
+    rounded_totals = {k: round(v, 2) for k, v in totals.items()}
+    total_deductions = round(sum(rounded_totals.values()), 2)
+    intraday_release_value = round(intraday_margin_used + intraday_unrealized_pnl, 2)
+    gross_holdings_proceeds = round(market_value + intraday_release_value, 2)
+    net_holdings_proceeds = round(gross_holdings_proceeds - total_deductions, 2)
+    net_credit_to_bank = round(max(0.0, cash_balance + net_holdings_proceeds), 2)
+    net_pnl_after_deductions = round(unrealized_pnl_total - total_deductions, 2)
+
+    tax_rate_pct = 22 if market == "US" else 20
+    est_stcg_tax = (
+        round(net_pnl_after_deductions * (tax_rate_pct / 100.0), 2)
+        if net_pnl_after_deductions > 0
+        else 0.0
+    )
+    post_tax_bank_credit = round(max(0.0, net_credit_to_bank - est_stcg_tax), 2)
+    status = (
+        "PROFIT"
+        if net_pnl_after_deductions > 0.005
+        else ("LOSS" if net_pnl_after_deductions < -0.005 else "FLAT")
+    )
+
+    return {
+        "market": market,
+        "has_positions": len(per_holding) > 0,
+        "holdings_count": len(per_holding),
+        "delivery_count": len(enriched_positions),
+        "intraday_count": len(enriched_intraday),
+        "cash_balance": cash_balance,
+        "cost_basis_total": round(invested_value + intraday_margin_used, 2),
+        "delivery_sell_value": market_value,
+        "intraday_release_value": intraday_release_value,
+        "gross_holdings_proceeds": gross_holdings_proceeds,
+        "gross_equity": total_equity,
+        "gross_pnl": unrealized_pnl_total,
+        "deductions": {
+            **rounded_totals,
+            "total": total_deductions,
+        },
+        "net_holdings_proceeds": net_holdings_proceeds,
+        "net_pnl_after_deductions": net_pnl_after_deductions,
+        "net_credit_to_bank": net_credit_to_bank,
+        "tax_rate_pct": tax_rate_pct,
+        "est_stcg_tax": est_stcg_tax,
+        "post_tax_bank_credit": post_tax_bank_credit,
+        "status": status,
+        "per_holding": per_holding,
     }
 
 

@@ -16,6 +16,74 @@ def _now_ist_iso() -> str:
     return datetime.now(IST).isoformat(timespec="seconds")
 
 
+def calculate_charge_breakdown(
+    side: Literal["BUY", "SELL"],
+    order_total: float,
+    currency_symbol: str = "₹",
+    product: Literal["DELIVERY", "INTRADAY"] = "DELIVERY",
+) -> dict[str, float]:
+    """Return itemized brokerage, STT/regulatory, exchange/SEBI, GST, stamp, and DP deductions."""
+    empty = {
+        "brokerage": 0.0,
+        "stt": 0.0,
+        "exchange_sebi": 0.0,
+        "gst": 0.0,
+        "stamp_duty": 0.0,
+        "dp_charge": 0.0,
+        "spread_cost": 0.0,
+        "sec_taf": 0.0,
+        "total": 0.0,
+    }
+    if order_total <= 0:
+        return empty
+
+    if currency_symbol == "$":
+        spread_rate = 0.0002 if product == "INTRADAY" else 0.0003
+        spread_cost = round(order_total * spread_rate, 2)
+        sec_taf = round(max(0.02, order_total * 0.00003), 2) if (side == "SELL" and order_total >= 50) else 0.0
+        total = round(spread_cost + sec_taf, 2)
+        return {
+            **empty,
+            "spread_cost": spread_cost,
+            "sec_taf": sec_taf,
+            "total": total,
+        }
+
+    if product == "INTRADAY":
+        brokerage = round(min(20.0, order_total * 0.0003), 2)
+        stt = round((order_total * 0.00025) if side == "SELL" else 0.0, 2)
+        exch_sebi = round(order_total * (0.0000297 + 0.000001), 2)
+        gst = round((brokerage + exch_sebi) * 0.18, 2)
+        stamp_duty = round((order_total * 0.00003) if side == "BUY" else 0.0, 2)
+        total = round(brokerage + stt + exch_sebi + gst + stamp_duty, 2)
+        return {
+            **empty,
+            "brokerage": brokerage,
+            "stt": stt,
+            "exchange_sebi": exch_sebi,
+            "gst": gst,
+            "stamp_duty": stamp_duty,
+            "total": total,
+        }
+
+    # India NSE equity delivery charges (STT 0.1%, NSE txn, SEBI, Stamp on BUY, DP on SELL, GST)
+    stt = round(order_total * 0.001, 2)
+    exch_sebi = round(order_total * (0.0000297 + 0.000001), 2)
+    gst = round(exch_sebi * 0.18, 2)
+    stamp_duty = round((order_total * 0.00015) if side == "BUY" else 0.0, 2)
+    dp_charge = 15.93 if (side == "SELL" and order_total >= 500) else 0.0
+    total = round(stt + exch_sebi + gst + stamp_duty + dp_charge, 2)
+    return {
+        **empty,
+        "stt": stt,
+        "exchange_sebi": exch_sebi,
+        "gst": gst,
+        "stamp_duty": stamp_duty,
+        "dp_charge": dp_charge,
+        "total": total,
+    }
+
+
 def calculate_trade_charges(
     side: Literal["BUY", "SELL"],
     order_total: float,
@@ -23,29 +91,12 @@ def calculate_trade_charges(
     product: Literal["DELIVERY", "INTRADAY"] = "DELIVERY",
 ) -> float:
     """Compute simulated brokerage, STT/regulatory fees, stamp duty, and DP charges."""
-    if order_total <= 0:
-        return 0.0
-    if currency_symbol == "$":
-        spread_rate = 0.0002 if product == "INTRADAY" else 0.0003
-        spread_cost = order_total * spread_rate
-        reg_fee = max(0.02, order_total * 0.00003) if (side == "SELL" and order_total >= 50) else 0.0
-        return round(spread_cost + reg_fee, 2)
-
-    if product == "INTRADAY":
-        brokerage = min(20.0, order_total * 0.0003)
-        stt = (order_total * 0.00025) if side == "SELL" else 0.0
-        exch_sebi = order_total * (0.0000297 + 0.000001)
-        gst = (brokerage + exch_sebi) * 0.18
-        stamp = (order_total * 0.00003) if side == "BUY" else 0.0
-        return round(brokerage + stt + exch_sebi + gst + stamp, 2)
-
-    # India NSE equity delivery charges (STT 0.1%, NSE txn, SEBI, Stamp on BUY, DP on SELL, GST)
-    stt = order_total * 0.001
-    exch_sebi = order_total * (0.0000297 + 0.000001)
-    gst = exch_sebi * 0.18
-    stamp = (order_total * 0.00015) if side == "BUY" else 0.0
-    dp_charge = 15.93 if (side == "SELL" and order_total >= 500) else 0.0
-    return round(stt + exch_sebi + gst + stamp + dp_charge, 2)
+    return calculate_charge_breakdown(
+        side=side,
+        order_total=order_total,
+        currency_symbol=currency_symbol,
+        product=product,
+    )["total"]
 
 
 class PortfolioStore:

@@ -9,6 +9,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import AnimatedNumber from './AnimatedNumber';
+import LiquidationCard from './LiquidationCard';
 import {
   MagneticButton,
   ScrollReveal,
@@ -262,6 +263,43 @@ export default function PortfolioView({
 
   return (
     <div className="flex flex-col gap-3.5 sm:gap-4">
+      {/* 0. Top Human Portfolio Control Strip */}
+      <div className="glass-panel rounded-2xl px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-sm sm:text-base font-semibold text-slate-900">
+              My Human Portfolio ({market === 'US' ? 'US 23/5' : 'India NSE'})
+            </h1>
+            <span className="rounded-full bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+              Personal Account
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Live portfolio performance, instant bank liquidation payout &amp; dedicated account reset
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {intradayPositions.length > 0 && onSquareOffIntraday && (
+            <MagneticButton
+              type="button"
+              onClick={() => onSquareOffIntraday('human')}
+              className="rounded-xl bg-amber-500/12 border border-amber-500/30 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-500/20 spring-transition"
+            >
+              Square Off MIS ({intradayPositions.length})
+            </MagneticButton>
+          )}
+          <MagneticButton
+            type="button"
+            onClick={onOpenReset}
+            className="rounded-xl bg-rose-500/12 border border-rose-500/30 flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 spring-transition"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset Human Account</span>
+          </MagneticButton>
+        </div>
+      </div>
+
       {/* 1. Simulation Headline KPI Grid */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <ScrollReveal index={0}>
@@ -376,6 +414,18 @@ export default function PortfolioView({
           </VelocityTiltCard>
         </ScrollReveal>
       </section>
+
+      {/* 1.5 Live Sell-Off Liquidation & Bank Credit Breakdown */}
+      <ScrollReveal index={1}>
+        <LiquidationCard
+          market={market}
+          usdInrRate={usdInrRate}
+          title="Live Sell-Off Payout to Bank"
+          subtitle="Total liquid cash credited if you sell all current Delivery & Intraday holdings right now"
+          summary={portfolio?.liquidation_summary}
+          onSelectSymbol={onSelectStockInTerminal}
+        />
+      </ScrollReveal>
 
       {/* 2. Equity Curve + Allocation & Scorecard */}
       <ScrollReveal index={1}>
