@@ -14,6 +14,7 @@ import {
 } from '../utils/formatters';
 
 const TIMEFRAME_OPTIONS = [
+  { value: '1MIN', label: '1m' },
   { value: '1D', label: '1D' },
   { value: '1W', label: '1W' },
   { value: '1M', label: '1M' },
@@ -34,6 +35,7 @@ export default function TradingChart({
   timeframe,
   onTimeframeChange,
   position,
+  intradayPosition,
   marketClock,
   isRefreshing,
 }) {
@@ -42,6 +44,7 @@ export default function TradingChart({
   const mainSeriesRef = useRef(null);
   const volumeSeriesRef = useRef(null);
   const avgPriceLineRef = useRef(null);
+  const intradayPriceLineRef = useRef(null);
   const prevPriceRef = useRef(null);
   const prevSymbolRef = useRef(symbol);
 
@@ -136,6 +139,7 @@ export default function TradingChart({
       mainSeriesRef.current = null;
       volumeSeriesRef.current = null;
       avgPriceLineRef.current = null;
+      intradayPriceLineRef.current = null;
     };
   }, [market]);
 
@@ -151,6 +155,14 @@ export default function TradingChart({
           // ignore
         }
         avgPriceLineRef.current = null;
+      }
+      if (intradayPriceLineRef.current) {
+        try {
+          mainSeriesRef.current.removePriceLine(intradayPriceLineRef.current);
+        } catch {
+          // ignore
+        }
+        intradayPriceLineRef.current = null;
       }
       chart.removeSeries(mainSeriesRef.current);
       mainSeriesRef.current = null;
@@ -243,6 +255,14 @@ export default function TradingChart({
       }
       avgPriceLineRef.current = null;
     }
+    if (intradayPriceLineRef.current) {
+      try {
+        series.removePriceLine(intradayPriceLineRef.current);
+      } catch {
+        // ignore
+      }
+      intradayPriceLineRef.current = null;
+    }
 
     if (position && position.quantity > 0 && position.avg_buy_price > 0) {
       avgPriceLineRef.current = series.createPriceLine({
@@ -254,7 +274,18 @@ export default function TradingChart({
         title: `Avg Buy (${position.quantity} sh)`,
       });
     }
-  }, [position, chartType, candles]);
+    if (intradayPosition && intradayPosition.quantity > 0 && intradayPosition.avg_entry_price > 0) {
+      const isShort = intradayPosition.direction === 'SHORT';
+      intradayPriceLineRef.current = series.createPriceLine({
+        price: Number(intradayPosition.avg_entry_price),
+        color: isShort ? '#E11D48' : '#7C3AED',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: `MIS ${intradayPosition.direction} (${intradayPosition.quantity} sh)`,
+      });
+    }
+  }, [position, intradayPosition, chartType, candles]);
 
   const price = quote?.price ?? candles?.[candles.length - 1]?.close ?? 0;
   const change = quote?.change ?? 0;
@@ -334,6 +365,19 @@ export default function TradingChart({
                 >
                   Holding {position.quantity} @ {formatCurrency(position.avg_buy_price, { market })}
                   {isUS ? ` (${formatUsdInr(position.avg_buy_price, usdInrRate)})` : ''}
+                </span>
+              )}
+              {intradayPosition && intradayPosition.quantity > 0 && (
+                <span
+                  key={`${symbol}-mis-${intradayPosition.quantity}-${intradayPosition.direction}`}
+                  className={`animate-badge-pop rounded-full px-2.5 py-0.5 text-[11px] font-medium border ${
+                    intradayPosition.direction === 'SHORT'
+                      ? 'bg-rose-500/12 text-rose-700 border-rose-500/25'
+                      : 'bg-indigo-500/12 text-indigo-700 border-indigo-500/25'
+                  }`}
+                >
+                  MIS {intradayPosition.direction} {intradayPosition.quantity} @{' '}
+                  {formatCurrency(intradayPosition.avg_entry_price, { market })}
                 </span>
               )}
               {isRefreshing && (

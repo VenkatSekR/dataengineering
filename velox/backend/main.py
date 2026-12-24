@@ -86,6 +86,11 @@ class TradeRequest(BaseModel):
     ticker: str = Field(..., min_length=1, max_length=32)
     side: Literal["BUY", "SELL"]
     quantity: int = Field(..., ge=1, le=10_000_000)
+    product: Literal["DELIVERY", "INTRADAY"] = "DELIVERY"
+
+
+class SquareOffRequest(BaseModel):
+    target: Literal["human", "bots", "all"] = "human"
 
 
 class ResetRequest(BaseModel):
@@ -250,6 +255,8 @@ def execute_trade(payload: TradeRequest, market: str = Query(default="IN")):
             price=price,
             price_source=str(quote.get("price_source") or "LIVE_MARKET"),
             market_status=str(quote.get("market_status") or "OPEN"),
+            apply_charges=(payload.product == "INTRADAY"),
+            product=payload.product,
         )
         portfolio_data = enrich_portfolio(snapshot, market_service, market=mkt)
         fx_rate = market_service.get_usd_inr_rate()
@@ -265,6 +272,25 @@ def execute_trade(payload: TradeRequest, market: str = Query(default="IN")):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/api/intraday/square-off")
+def square_off_intraday_positions(payload: SquareOffRequest, market: str = Query(default="IN")):
+    try:
+        mkt, store, mgr, _ = _market_ctx(market)
+        res = mgr.square_off_intraday(target=payload.target, price_source="MANUAL_SQUARE_OFF")
+        portfolio_data = enrich_portfolio(store.get_snapshot(), market_service, market=mkt)
+        fx_rate = market_service.get_usd_inr_rate()
+        portfolio_data["usd_inr_rate"] = fx_rate
+        portfolio_data["market_clock"] = get_market_clock(mkt)
+        return {
+            **res,
+            "portfolio": portfolio_data,
+            "arena": mgr.get_arena_state(),
+            "usd_inr_rate": fx_rate,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 class ArenaRunRequest(BaseModel):
     competitor: Literal["all", "ai", "python"] = "all"
 
@@ -272,6 +298,7 @@ class ArenaRunRequest(BaseModel):
 class ArenaAutopilotRequest(BaseModel):
     enabled: bool
     interval_minutes: int | None = Field(default=None, ge=5, le=240)
+    trading_style: Literal["SWING", "INTRADAY"] | None = None
 
 
 class ArenaResetRequest(BaseModel):
@@ -360,7 +387,7 @@ def run_arena(payload: ArenaRunRequest, market: str = Query(default="IN")):
 @app.post("/api/arena/autopilot")
 def toggle_arena_autopilot(payload: ArenaAutopilotRequest, market: str = Query(default="IN")):
     _, _, mgr, _ = _market_ctx(market)
-    state = mgr.set_autopilot(payload.enabled, payload.interval_minutes)
+    state = mgr.set_autopilot(payload.enabled, payload.interval_minutes, payload.trading_style)
     state["usd_inr_rate"] = market_service.get_usd_inr_rate()
     return state
 

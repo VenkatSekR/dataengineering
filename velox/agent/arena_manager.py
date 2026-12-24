@@ -13,6 +13,7 @@ from backend.portfolio import DEFAULT_STARTING_BALANCE, PortfolioStore
 from middleware.api_bridge import enrich_portfolio
 from middleware.market import (
     MarketDataService,
+    US_ET,
     get_market_clock,
     get_next_market_open,
     normalize_market,
@@ -95,6 +96,7 @@ class ArenaManager:
         default_cfg = {
             "autopilot_enabled": True,
             "interval_minutes": 30,
+            "trading_style": "SWING",
             "watchlist": list(self._default_watchlist),
             "gemini_api_key": "",
             "last_run_at": None,
@@ -159,6 +161,83 @@ class ArenaManager:
     def stop_autopilot_scheduler(self) -> None:
         self._scheduler_stop.set()
 
+    def _is_eod_square_off_window(self) -> bool:
+        if self._is_us:
+            now_et = datetime.now(US_ET)
+            mins = now_et.hour * 60 + now_et.minute
+            return now_et.weekday() < 5 and (15 * 60 + 50 <= mins <= 16 * 60 + 5)
+        now_ist = datetime.now(IST)
+        mins = now_ist.hour * 60 + now_ist.minute
+        return now_ist.weekday() < 5 and (15 * 60 + 15 <= mins <= 15 * 60 + 35)
+
+    def _has_open_intraday(self) -> bool:
+        for st in (self.human_store, self.ai_store, self.python_store):
+            if st.get_snapshot().get("intraday_positions"):
+                return True
+        return False
+
+    def square_off_intraday(
+        self,
+        target: Literal["human", "bots", "all"] = "human",
+        price_source: str = "MANUAL_SQUARE_OFF",
+        market_status: str | None = None,
+    ) -> dict[str, Any]:
+        """Square off open Intraday (MIS) positions across selected portfolios."""
+        stores: list[tuple[str, PortfolioStore]] = []
+        if target in ("human", "all"):
+            stores.append(("human", self.human_store))
+        if target in ("bots", "all"):
+            stores.extend([("ai", self.ai_store), ("python", self.python_store)])
+
+        all_tickers: set[str] = set()
+        for _, st in stores:
+            all_tickers.update((st.get_snapshot().get("intraday_positions") or {}).keys())
+
+        quotes = self._market.get_quotes(list(all_tickers), market=self.market) if all_tickers else {}
+        price_map = {sym: float(q["price"]) for sym, q in quotes.items() if q.get("price")}
+        clock = get_market_clock(self.market)
+        eff_status = market_status or str(clock.get("market_status") or "OPEN")
+
+        closed_orders: list[dict[str, Any]] = []
+        now_iso = _now_ist_iso()
+        new_logs: list[dict[str, Any]] = []
+
+        for comp_id, st in stores:
+            orders = st.square_off_intraday(
+                price_map=price_map,
+                price_source=price_source,
+                market_status=eff_status,
+                apply_charges=True,
+            )
+            closed_orders.extend(orders)
+            if comp_id in ("ai", "python"):
+                for ord_item in orders:
+                    new_logs.append(
+                        {
+                            "competitor": comp_id,
+                            "ticker": ord_item["ticker"],
+                            "action": ord_item["side"],
+                            "product": "INTRADAY",
+                            "quantity": ord_item["quantity"],
+                            "price": ord_item["price"],
+                            "charges": ord_item["charges"],
+                            "thesis": f"[{price_source}] Auto MIS square-off ({ord_item.get('realized_pnl'):+.2f} realized)",
+                            "executed": True,
+                            "engine": "MIS Risk Square-Off",
+                            "timestamp": now_iso,
+                        }
+                    )
+
+        if new_logs:
+            with self._lock:
+                self._logs = (new_logs + self._logs)[:120]
+                self._save_json(self._logs_path, self._logs)
+
+        return {
+            "closed_count": len(closed_orders),
+            "closed_orders": closed_orders,
+        }
+
     def _autopilot_loop(self) -> None:
         while not self._scheduler_stop.is_set():
             # Wait one tick before checking so server boot doesn't immediately lock manual /api/arena/run calls.
@@ -166,14 +245,24 @@ class ArenaManager:
             if self._scheduler_stop.is_set():
                 break
             try:
+                if self._is_eod_square_off_window() and self._has_open_intraday():
+                    res = self.square_off_intraday("all", price_source="EOD_SQUARE_OFF", market_status="CLOSING")
+                    if res["closed_count"] > 0:
+                        logger.info("%s EOD Intraday square-off closed %d positions.", self.market, res["closed_count"])
+                    continue
+
                 with self._lock:
                     enabled = bool(self._config.get("autopilot_enabled", True))
                     interval_sec = max(5, int(self._config.get("interval_minutes", 30))) * 60
+                    style = str(self._config.get("trading_style") or "SWING").upper()
+
+                if style == "INTRADAY" and self._is_eod_square_off_window():
+                    continue
 
                 clock = get_market_clock(self.market)
                 now = time.time()
                 if enabled and clock["market_open"] and (now - self._last_autopilot_ts >= interval_sec):
-                    logger.info("%s Open Autopilot running AI + Python Quant cycle...", self.market)
+                    logger.info("%s Open Autopilot running AI + Python Quant cycle (%s)...", self.market, style)
                     self.run_cycle("all")
                     self._last_autopilot_ts = time.time()
             except Exception as exc:
@@ -184,6 +273,9 @@ class ArenaManager:
             with self._lock:
                 watchlist = list(self._config.get("watchlist") or self._default_watchlist)
                 lessons = list(self._config.get("lessons") or [])
+                trading_style: Literal["SWING", "INTRADAY"] = (
+                    "INTRADAY" if str(self._config.get("trading_style") or "SWING").upper() == "INTRADAY" else "SWING"
+                )
             gemini_key = self._effective_gemini_key()
 
             research_items = self._collector.collect(watchlist, market=self.market)
@@ -203,6 +295,7 @@ class ArenaManager:
                     market=self.market,
                     market_regime=regime,
                     lessons=lessons,
+                    trading_style=trading_style,
                 )
                 with self._lock:
                     self._config["last_ai_engine"] = ai_res["engine"]
@@ -217,6 +310,7 @@ class ArenaManager:
                     research_items,
                     market=self.market,
                     market_regime=regime,
+                    trading_style=trading_style,
                 )
                 with self._lock:
                     self._config["last_python_engine"] = py_res["engine"]
@@ -239,11 +333,20 @@ class ArenaManager:
             self._last_autopilot_ts = time.time()
             return self.get_arena_state()
 
-    def set_autopilot(self, enabled: bool, interval_minutes: int | None = None) -> dict[str, Any]:
+    def set_autopilot(
+        self,
+        enabled: bool,
+        interval_minutes: int | None = None,
+        trading_style: Literal["SWING", "INTRADAY"] | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             self._config["autopilot_enabled"] = bool(enabled)
             if interval_minutes is not None:
                 self._config["interval_minutes"] = max(5, min(240, int(interval_minutes)))
+            if trading_style is not None:
+                self._config["trading_style"] = (
+                    "INTRADAY" if str(trading_style).upper() == "INTRADAY" else "SWING"
+                )
             self._save_json(self._config_path, self._config)
         return self.get_arena_state()
 
@@ -338,7 +441,9 @@ class ArenaManager:
                     "unrealized_pnl": p["unrealized_pnl"],
                     "win_rate_pct": sim["win_rate_pct"],
                     "total_orders": sim["total_orders"],
-                    "open_positions": len(p["positions"]),
+                    "open_positions": len(p["positions"]) + len(p.get("intraday_positions") or []),
+                    "open_delivery": len(p["positions"]),
+                    "open_intraday": len(p.get("intraday_positions") or []),
                 }
             )
         leaderboard.sort(key=lambda item: item["total_equity"], reverse=True)
@@ -351,6 +456,7 @@ class ArenaManager:
 
         enabled = bool(cfg.get("autopilot_enabled", True))
         interval_minutes = int(cfg.get("interval_minutes", 30))
+        trading_style = "INTRADAY" if str(cfg.get("trading_style") or "SWING").upper() == "INTRADAY" else "SWING"
         clock = get_market_clock(self.market)
         next_run_at = self._compute_next_run_at(enabled, interval_minutes, cfg.get("last_run_at"))
 
@@ -365,6 +471,7 @@ class ArenaManager:
             "autopilot": {
                 "enabled": enabled,
                 "interval_minutes": interval_minutes,
+                "trading_style": trading_style,
                 "last_run_at": cfg.get("last_run_at"),
                 "next_run_at": next_run_at,
                 "last_ai_engine": cfg.get("last_ai_engine"),

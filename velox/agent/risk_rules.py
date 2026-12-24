@@ -14,6 +14,34 @@ REENTRY_COOLDOWN_MINUTES = 60   # Cooldown after closing a ticker
 MAX_BUY_RSI = 70.0              # Avoid overbought entries (> 70)
 MAX_BUY_DAY_CHG_PCT = 6.5       # Avoid chasing parabolic intraday spikes
 
+INTRADAY_STOP_LOSS_PCT = -1.5        # Tight Intraday MIS stop-loss
+INTRADAY_TARGET_PCT = 3.2            # Intraday >= 1:2 R:R (+3.2% vs -1.5% SL)
+INTRADAY_MIN_HOLD_MINUTES = 15       # Fast Intraday hold window
+INTRADAY_REENTRY_COOLDOWN_MINUTES = 15
+
+
+def compute_total_equity_from_snapshot(
+    snapshot: dict[str, Any],
+    quote_map: dict[str, dict[str, Any]],
+    default_leverage: float = 5.0,
+) -> float:
+    """Compute live total equity across cash, delivery holdings, and intraday margin+P&L."""
+    cash = float(snapshot.get("cash_balance") or 0.0)
+    delivery_mv = sum(
+        int(pos["quantity"]) * float(quote_map.get(sym, {}).get("price", pos["avg_buy_price"]))
+        for sym, pos in (snapshot.get("positions") or {}).items()
+    )
+    intraday_eq = 0.0
+    for sym, pos in (snapshot.get("intraday_positions") or {}).items():
+        qty = int(pos.get("quantity") or 0)
+        avg = float(pos.get("avg_entry_price") or 0.0)
+        lev = float(pos.get("leverage") or default_leverage)
+        margin = float(pos.get("margin_blocked") or ((qty * avg) / lev))
+        cur_px = float(quote_map.get(sym, {}).get("price", avg))
+        pnl = (cur_px - avg) * qty if pos.get("direction", "LONG") == "LONG" else (avg - cur_px) * qty
+        intraday_eq += margin + pnl
+    return round(cash + delivery_mv + intraday_eq, 2)
+
 
 def fmt_signed_curr(curr: str, amount: float) -> str:
     sign = "+" if amount >= 0 else "-"
@@ -51,6 +79,14 @@ def compute_daily_pnl_pct(
         avg_buy = float(pos.get("avg_buy_price") or 0.0)
         cur_px = float(quote_map.get(sym, {}).get("price", avg_buy))
         unrealized_now += (cur_px - avg_buy) * qty
+    for sym, pos in (snapshot.get("intraday_positions") or {}).items():
+        qty = int(pos.get("quantity") or 0)
+        avg_entry = float(pos.get("avg_entry_price") or 0.0)
+        cur_px = float(quote_map.get(sym, {}).get("price", avg_entry))
+        if pos.get("direction", "LONG") == "LONG":
+            unrealized_now += (cur_px - avg_entry) * qty
+        else:
+            unrealized_now += (avg_entry - cur_px) * qty
 
     base = max(1.0, total_equity - (realized_today + unrealized_now))
     return round(((realized_today + unrealized_now) / base) * 100, 2)

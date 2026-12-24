@@ -48,6 +48,7 @@ export default function PortfolioView({
   portfolio,
   onSelectStockInTerminal,
   onOpenReset,
+  onSquareOffIntraday,
 }) {
   const isUS = market === 'US';
   const chartContainerRef = useRef(null);
@@ -68,7 +69,12 @@ export default function PortfolioView({
   );
   const realizedPnl = Number(sim.realized_pnl ?? 0);
   const unrealizedPnl = Number(portfolio?.unrealized_pnl ?? 0);
-  const positions = portfolio?.positions || [];
+  const deliveryPositions = portfolio?.positions || [];
+  const intradayPositions = portfolio?.intraday_positions || [];
+  const positions = [
+    ...intradayPositions.map((p) => ({ ...p, _isIntraday: true })),
+    ...deliveryPositions.map((p) => ({ ...p, _isIntraday: false })),
+  ];
   const orders = portfolio?.orders || [];
   const allocation = sim.allocation || [];
   const equityCurve = sim.equity_curve || [];
@@ -532,16 +538,27 @@ export default function PortfolioView({
       <ScrollReveal index={2}>
         <SpotlightCard>
           <section className="glass-panel rounded-2xl p-4 sm:p-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-900/[0.07]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-900/[0.07]">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">Open Positions</h2>
                 <p className="text-[11px] text-slate-500">
                   Click any holding to jump straight to its chart &amp; order ticket
                 </p>
               </div>
-              <span className="animate-badge-pop rounded-full bg-slate-900/[0.05] px-2.5 py-1 text-[11px] font-mono text-slate-600">
-                {positions.length} stock{positions.length === 1 ? '' : 's'}
-              </span>
+              <div className="flex items-center gap-2">
+                {intradayPositions.length > 0 && onSquareOffIntraday && (
+                  <MagneticButton
+                    type="button"
+                    onClick={() => onSquareOffIntraday('human')}
+                    className="rounded-xl bg-rose-500/12 border border-rose-500/30 px-3 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 spring-transition"
+                  >
+                    Square Off All MIS ({intradayPositions.length})
+                  </MagneticButton>
+                )}
+                <span className="animate-badge-pop rounded-full bg-slate-900/[0.05] px-2.5 py-1 text-[11px] font-mono text-slate-600">
+                  {positions.length} position{positions.length === 1 ? '' : 's'}
+                </span>
+              </div>
             </div>
 
             {positions.length === 0 ? (
@@ -552,10 +569,12 @@ export default function PortfolioView({
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {positions.map((pos, idx) => {
                   const pnlPos = pos.unrealized_pnl >= 0;
-                  const weight = totalEquity > 0 ? (pos.market_value / totalEquity) * 100 : 0;
+                  const deployedVal = pos._isIntraday ? Number(pos.margin_blocked || 0) : pos.market_value;
+                  const weight = totalEquity > 0 ? (deployedVal / totalEquity) * 100 : 0;
+                  const entryPx = pos._isIntraday ? pos.avg_entry_price : pos.avg_buy_price;
                   return (
                     <button
-                      key={pos.ticker}
+                      key={`${pos.ticker}-${pos.product || 'DELIVERY'}`}
                       type="button"
                       style={{ '--row-i': idx }}
                       onClick={() => onSelectStockInTerminal(pos.ticker)}
@@ -567,9 +586,21 @@ export default function PortfolioView({
                             <span className="underline-sweep text-sm font-semibold text-slate-900">
                               {shortTicker(pos.ticker)}
                             </span>
-                            <span className="rounded-md bg-slate-900/[0.05] px-1.5 py-0.5 text-[10px] font-mono text-slate-500">
-                              {weight.toFixed(1)}%
-                            </span>
+                            {pos._isIntraday ? (
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold border ${
+                                  pos.direction === 'SHORT'
+                                    ? 'bg-rose-500/12 text-rose-700 border-rose-500/25'
+                                    : 'bg-indigo-500/12 text-indigo-700 border-indigo-500/25'
+                                }`}
+                              >
+                                MIS {pos.direction}
+                              </span>
+                            ) : (
+                              <span className="rounded-md bg-slate-900/[0.05] px-1.5 py-0.5 text-[10px] font-mono text-slate-500">
+                                {weight.toFixed(1)}%
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-500 truncate max-w-[180px]">
                             {pos.name}
@@ -581,13 +612,18 @@ export default function PortfolioView({
                       <div className="mt-3 flex items-baseline justify-between border-t border-slate-900/[0.06] pt-2.5 text-xs">
                         <div>
                           <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                            {pos.quantity} sh · Avg {formatCurrency(pos.avg_buy_price, { market })}
+                            {pos.quantity} sh · Avg {formatCurrency(entryPx, { market })}
                           </div>
                           <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
-                            {formatCurrency(pos.market_value, { market })}
+                            {pos._isIntraday
+                              ? `Margin ${formatCurrency(pos.margin_blocked, { market })}`
+                              : formatCurrency(pos.market_value, { market })}
                             {isUS && (
                               <span className="ml-1.5 text-[10px] font-normal text-slate-400">
-                                {formatUsdInr(pos.market_value, usdInrRate)}
+                                {formatUsdInr(
+                                  pos._isIntraday ? pos.margin_blocked : pos.market_value,
+                                  usdInrRate
+                                )}
                               </span>
                             )}
                           </div>

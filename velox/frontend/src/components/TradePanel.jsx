@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, ArrowDownRight, ArrowUpRight, Wallet } from 'lucide-react';
+import { AlertCircle, ArrowDownRight, ArrowUpRight, Clock, Wallet, Zap } from 'lucide-react';
 import {
   FloatingInput,
   ProgressMorphButton,
@@ -23,30 +23,68 @@ export default function TradePanel({
   quote,
   cashBalance,
   position,
+  intradayPosition,
   marketClock,
   onExecuteTrade,
 }) {
+  const [product, setProduct] = useState('DELIVERY');
   const [side, setSide] = useState('BUY');
   const [qtyInput, setQtyInput] = useState('1');
   const [submitStatus, setSubmitStatus] = useState('idle');
 
   const isUS = market === 'US';
+  const isIntraday = product === 'INTRADAY';
+  const leverage = isIntraday ? (isUS ? 4 : 5) : 1;
   const price = Number(quote?.price ?? 0);
-  const heldQty = Number(position?.quantity ?? 0);
-  const maxBuyQty = price > 0 ? Math.floor(cashBalance / price) : 0;
+
+  const productOptions = [
+    { value: 'DELIVERY', label: 'Delivery (1x)', fullWidth: true },
+    {
+      value: 'INTRADAY',
+      label: `Intraday (${isUS ? '4x' : '5x'})`,
+      icon: <Zap className="h-3 w-3" />,
+      fullWidth: true,
+    },
+  ];
+
+  const activePos = isIntraday ? intradayPosition : position;
+  const heldQty = Number(activePos?.quantity ?? 0);
+  const posDir = activePos?.direction || 'LONG';
+
+  const isClosingOrCovering =
+    isIntraday && activePos
+      ? (posDir === 'LONG' && side === 'SELL') || (posDir === 'SHORT' && side === 'BUY')
+      : !isIntraday && side === 'SELL';
+
+  const maxMarginQty = price > 0 ? Math.floor((cashBalance * leverage) / price) : 0;
+  const maxAllowedQty = isClosingOrCovering ? heldQty : maxMarginQty;
 
   useEffect(() => {
-    if (side === 'SELL' && heldQty > 0 && Number(qtyInput) > heldQty) {
+    if (isClosingOrCovering && heldQty > 0 && Number(qtyInput) > heldQty) {
       setQtyInput(String(heldQty));
     }
-  }, [symbol, side, heldQty]);
+  }, [symbol, side, product, heldQty, isClosingOrCovering]);
 
   const parsedQty = Math.max(0, Math.floor(Number(qtyInput) || 0));
   const orderTotal = round2(parsedQty * price);
+  const marginRequired = isIntraday ? round2(orderTotal / leverage) : orderTotal;
+  const estCharges = (() => {
+    if (!isIntraday || orderTotal <= 0) return 0;
+    if (isUS) {
+      const regFee = side === 'SELL' && orderTotal >= 50 ? Math.max(0.02, orderTotal * 0.00003) : 0;
+      return round2(orderTotal * 0.0002 + regFee);
+    }
+    const brok = Math.min(20, orderTotal * 0.0003);
+    const stt = side === 'SELL' ? orderTotal * 0.00025 : 0;
+    const exch = orderTotal * 0.0000307;
+    const gst = (brok + exch) * 0.18;
+    const stamp = side === 'BUY' ? orderTotal * 0.00003 : 0;
+    return round2(brok + stt + exch + gst + stamp);
+  })();
 
   const isBuy = side === 'BUY';
-  const exceedsCash = isBuy && orderTotal > cashBalance + 0.001;
-  const exceedsShares = !isBuy && parsedQty > heldQty;
+  const exceedsMargin = !isClosingOrCovering && marginRequired + estCharges > cashBalance + 0.001;
+  const exceedsShares = isClosingOrCovering && parsedQty > heldQty;
   const invalidQty = parsedQty <= 0;
   const noPrice = price <= 0;
 
@@ -55,23 +93,19 @@ export default function TradePanel({
     validationError = 'Waiting for live quote price.';
   } else if (invalidQty) {
     validationError = 'Enter at least 1 share.';
-  } else if (exceedsCash) {
-    validationError = `Exceeds available cash by ${formatCurrency(orderTotal - cashBalance, { market })}.`;
+  } else if (exceedsMargin) {
+    validationError = `Requires ${formatCurrency(marginRequired + estCharges, { market })} margin; available ${formatCurrency(cashBalance, { market })}.`;
   } else if (exceedsShares) {
-    validationError = `Only ${heldQty} share${heldQty === 1 ? '' : 's'} held in ${shortTicker(symbol)}.`;
+    validationError = `Only ${heldQty} ${isIntraday ? `${posDir} ` : ''}share${heldQty === 1 ? '' : 's'} open in ${shortTicker(symbol)}.`;
   }
 
   const canSubmit =
-    submitStatus !== 'loading' && !noPrice && !invalidQty && !exceedsCash && !exceedsShares;
+    submitStatus !== 'loading' && !noPrice && !invalidQty && !exceedsMargin && !exceedsShares;
 
   const handleQuickFill = (pct) => {
-    if (isBuy) {
-      const target = Math.floor(maxBuyQty * pct);
-      setQtyInput(String(Math.max(target, maxBuyQty > 0 ? 1 : 0)));
-    } else {
-      const target = Math.floor(heldQty * pct);
-      setQtyInput(String(Math.max(target, heldQty > 0 ? 1 : 0)));
-    }
+    const cap = isClosingOrCovering ? heldQty : maxMarginQty;
+    const target = Math.floor(cap * pct);
+    setQtyInput(String(Math.max(target, cap > 0 ? 1 : 0)));
   };
 
   const handleSubmit = async (e) => {
@@ -79,7 +113,7 @@ export default function TradePanel({
     if (!canSubmit) return;
     setSubmitStatus('loading');
     try {
-      const ok = await onExecuteTrade({ ticker: symbol, side, quantity: parsedQty });
+      const ok = await onExecuteTrade({ ticker: symbol, side, quantity: parsedQty, product });
       if (ok) {
         setSubmitStatus('success');
         setTimeout(() => setSubmitStatus('idle'), 1100);
@@ -91,11 +125,37 @@ export default function TradePanel({
     }
   };
 
-  const projectedCash = isBuy ? cashBalance - orderTotal : cashBalance + orderTotal;
+  const estAvgPrice = Number(activePos?.avg_entry_price ?? activePos?.avg_buy_price ?? 0);
   const estimatedRealizedPnl =
-    !isBuy && position && parsedQty > 0
-      ? (price - Number(position.avg_buy_price)) * parsedQty
+    isClosingOrCovering && activePos && parsedQty > 0
+      ? round2(
+          (posDir === 'SHORT' ? estAvgPrice - price : price - estAvgPrice) * parsedQty -
+            estCharges
+        )
       : null;
+
+  const releasedMargin =
+    isClosingOrCovering && isIntraday && heldQty > 0
+      ? round2(Number(activePos?.margin_blocked || 0) * Math.min(1, parsedQty / heldQty))
+      : 0;
+
+  const projectedCash = !isClosingOrCovering
+    ? cashBalance - (marginRequired + estCharges)
+    : isIntraday
+      ? cashBalance + releasedMargin + (estimatedRealizedPnl ?? 0)
+      : cashBalance + orderTotal - estCharges;
+
+  const actionVerb = isIntraday
+    ? isClosingOrCovering
+      ? posDir === 'SHORT'
+        ? `Cover Short ${parsedQty || 0}`
+        : `Exit Long ${parsedQty || 0}`
+      : isBuy
+        ? `MIS Long ${parsedQty || 0}`
+        : `MIS Short ${parsedQty || 0}`
+    : isBuy
+      ? `Buy ${parsedQty || 0}`
+      : `Sell ${parsedQty || 0}`;
 
   return (
     <SpotlightCard className="h-full">
@@ -121,7 +181,14 @@ export default function TradePanel({
           </div>
         </div>
 
-          <div className="mt-4">
+          <div className="mt-3 space-y-2.5">
+            <SquashSegmentedControl
+              size="sm"
+              className="w-full"
+              options={productOptions}
+              value={product}
+              onChange={setProduct}
+            />
             <SquashSegmentedControl
               className="w-full"
               options={SIDE_OPTIONS}
@@ -141,7 +208,7 @@ export default function TradePanel({
               label="Shares (Qty)"
               value={qtyInput}
               onChange={(e) => setQtyInput(e.target.value)}
-              rightAddon={isBuy ? `Max ${maxBuyQty}` : `Held ${heldQty}`}
+              rightAddon={isClosingOrCovering ? `Open ${heldQty}` : `Max ${maxAllowedQty}`}
             />
 
             <div className="grid grid-cols-3 gap-2">
@@ -175,7 +242,9 @@ export default function TradePanel({
                   </div>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Order Total</span>
+                  <span className="text-slate-500">
+                    {isIntraday ? 'Notional Value' : 'Order Total'}
+                  </span>
                   <div className="text-right font-mono tabular-nums">
                     <div className="text-sm font-semibold text-slate-900">
                       {formatCurrency(orderTotal, { market })}
@@ -187,6 +256,26 @@ export default function TradePanel({
                     )}
                   </div>
                 </div>
+                {isIntraday && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-indigo-700 font-medium">
+                        {isClosingOrCovering ? 'Margin Released' : `Margin Blocked (${leverage}x)`}
+                      </span>
+                      <div className="text-right font-mono font-semibold text-indigo-700 tabular-nums">
+                        {formatCurrency(isClosingOrCovering ? releasedMargin : marginRequired, {
+                          market,
+                        })}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Est. Intraday Fee</span>
+                      <span className="font-mono text-slate-700 tabular-nums">
+                        {formatCurrency(estCharges, { market })}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="border-t border-slate-900/[0.06] pt-2 flex items-center justify-between">
                   <span className="flex items-center gap-1 text-slate-500">
                     <Wallet className="h-3 w-3" />
@@ -240,21 +329,29 @@ export default function TradePanel({
             status={submitStatus}
             disabled={!canSubmit}
             tone={isBuy ? 'emerald' : 'rose'}
-            idleLabel={
-              isBuy
-                ? `Buy ${parsedQty || 0} ${shortTicker(symbol)}`
-                : `Sell ${parsedQty || 0} ${shortTicker(symbol)}`
-            }
-            loadingLabel={isBuy ? 'Placing Buy Order…' : 'Placing Sell Order…'}
+            idleLabel={`${actionVerb} ${shortTicker(symbol)}`}
+            loadingLabel={isIntraday ? 'Executing MIS Order…' : isBuy ? 'Placing Buy Order…' : 'Placing Sell Order…'}
             successLabel="Order Filled"
           />
 
-          {position && (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-              <span>Current Position</span>
+          {isIntraday && (
+            <div className="mt-2 flex items-center justify-between text-[10px] text-indigo-700 bg-indigo-500/[0.07] border border-indigo-500/20 rounded-lg px-2.5 py-1.5">
+              <span className="inline-flex items-center gap-1 font-medium">
+                <Clock className="h-3 w-3" />
+                Auto Square-Off
+              </span>
+              <span className="font-mono">
+                {isUS ? '3:50 PM ET (1:20 AM IST)' : '3:15 PM IST'}
+              </span>
+            </div>
+          )}
+
+          {activePos && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+              <span>{isIntraday ? `Open MIS ${posDir}` : 'Current Position'}</span>
               <span className="font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                {position.quantity} sh · Avg {formatCurrency(position.avg_buy_price, { market })}
-                {isUS ? ` (${formatUsdInr(position.avg_buy_price, usdInrRate)})` : ''}
+                {activePos.quantity} sh · Avg {formatCurrency(estAvgPrice, { market })}
+                {isUS ? ` (${formatUsdInr(estAvgPrice, usdInrRate)})` : ''}
               </span>
             </div>
           )}

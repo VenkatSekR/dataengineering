@@ -36,6 +36,13 @@ const LOG_FILTERS = [
   { value: 'python', label: 'Python Quant' },
 ];
 
+const TRADING_STYLE_OPTIONS = [
+  { value: 'SWING', label: 'Swing (1x)' },
+  { value: 'INTRADAY', label: 'Intraday (MIS)' },
+];
+
+const INTERVAL_OPTIONS = [5, 15, 30];
+
 const COMPETITOR_META = {
   human: {
     icon: <User className="h-4 w-4 text-emerald-600" />,
@@ -61,6 +68,7 @@ export default function ArenaView({
   onRefreshArena,
   onRunCycle,
   onToggleAutopilot,
+  onSquareOffIntraday,
   onResetBots,
   onSaveGeminiKey,
   onSelectStockInTerminal,
@@ -81,8 +89,16 @@ export default function ArenaView({
   const leaderboard = arena?.leaderboard || [];
   const competitors = arena?.competitors || {};
   const logs = arena?.logs || [];
-  const autopilot = arena?.autopilot || { enabled: true, interval_minutes: 30 };
+  const autopilot = arena?.autopilot || {
+    enabled: true,
+    interval_minutes: 30,
+    trading_style: 'SWING',
+  };
+  const tradingStyle = autopilot.trading_style === 'INTRADAY' ? 'INTRADAY' : 'SWING';
   const geminiConfigured = Boolean(arena?.gemini_configured);
+  const botIntradayCount =
+    (competitors?.ai?.intraday_positions?.length || 0) +
+    (competitors?.python?.intraday_positions?.length || 0);
   const marketOpen = Boolean(arena?.market_clock?.market_open);
 
   useEffect(() => {
@@ -422,7 +438,9 @@ export default function ArenaView({
 
                   <button
                     type="button"
-                    onClick={() => onToggleAutopilot(!autopilot.enabled)}
+                    onClick={() =>
+                      onToggleAutopilot(!autopilot.enabled, autopilot.interval_minutes, tradingStyle)
+                    }
                     className={`animate-badge-pop rounded-full px-3 py-1 text-xs font-semibold border spring-transition ${
                       autopilot.enabled
                         ? 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30'
@@ -431,6 +449,50 @@ export default function ArenaView({
                   >
                     {autopilot.enabled ? 'Autopilot ON' : 'Autopilot OFF'}
                   </button>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <SquashSegmentedControl
+                      size="sm"
+                      options={TRADING_STYLE_OPTIONS}
+                      value={tradingStyle}
+                      onChange={(nextStyle) => {
+                        const suggestedInterval =
+                          nextStyle === 'INTRADAY' && autopilot.interval_minutes === 30
+                            ? 15
+                            : nextStyle === 'SWING' && autopilot.interval_minutes === 15
+                              ? 30
+                              : autopilot.interval_minutes;
+                        onToggleAutopilot(autopilot.enabled, suggestedInterval, nextStyle);
+                      }}
+                    />
+
+                    <div className="flex items-center gap-1 rounded-xl bg-slate-900/[0.05] p-0.5 border border-slate-900/[0.07]">
+                      {INTERVAL_OPTIONS.map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => onToggleAutopilot(autopilot.enabled, mins, tradingStyle)}
+                          className={`rounded-lg px-2 py-1 text-[11px] font-mono font-medium spring-transition ${
+                            autopilot.interval_minutes === mins
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {mins}m
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {tradingStyle === 'INTRADAY' && (
+                    <div className="flex items-center justify-between rounded-lg bg-indigo-500/[0.07] border border-indigo-500/20 px-2.5 py-1 text-[10px] text-indigo-700">
+                      <span>MIS Long/Short ({isUS ? '4x' : '5x'}) · SL -1.5% / Tgt +3.2%</span>
+                      <span className="font-mono font-semibold">
+                        EOD {isUS ? '3:50 PM ET' : '3:15 PM IST'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="glass-subpanel rounded-xl p-3 space-y-2 text-xs">
@@ -586,6 +648,15 @@ export default function ArenaView({
                     Reset Bots
                   </MagneticButton>
                 </div>
+                {botIntradayCount > 0 && onSquareOffIntraday && (
+                  <MagneticButton
+                    type="button"
+                    onClick={() => onSquareOffIntraday('bots')}
+                    className="w-full rounded-xl bg-rose-500/12 border border-rose-500/30 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 spring-transition"
+                  >
+                    Square Off Bot MIS Positions ({botIntradayCount})
+                  </MagneticButton>
+                )}
               </div>
             </div>
           </SpotlightCard>
@@ -596,7 +667,15 @@ export default function ArenaView({
       <ScrollReveal index={2}>
         <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           {['ai', 'python'].map((id) => {
-            const posList = competitors?.[id]?.positions || [];
+            const delivList = (competitors?.[id]?.positions || []).map((p) => ({
+              ...p,
+              _isIntraday: false,
+            }));
+            const intraList = (competitors?.[id]?.intraday_positions || []).map((p) => ({
+              ...p,
+              _isIntraday: true,
+            }));
+            const posList = [...intraList, ...delivList];
             const title = id === 'ai' ? 'AI Agent Holdings' : 'Python Quant Holdings';
             const meta = COMPETITOR_META[id];
             return (
@@ -620,29 +699,47 @@ export default function ArenaView({
                     <div className="mt-2.5 divide-y divide-slate-900/[0.06]">
                       {posList.map((pos, idx) => {
                         const pnlPos = pos.unrealized_pnl >= 0;
+                        const avgPx = pos._isIntraday ? pos.avg_entry_price : pos.avg_buy_price;
                         return (
                           <button
-                            key={pos.ticker}
+                            key={`${pos.ticker}-${pos.product || 'DELIVERY'}`}
                             type="button"
                             style={{ '--row-i': idx }}
                             onClick={() => onSelectStockInTerminal(pos.ticker)}
                             className="stagger-row group flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-slate-900/[0.03] rounded-lg px-2 spring-transition"
                           >
                             <div>
-                              <div className="underline-sweep font-semibold text-slate-900">
-                                {shortTicker(pos.ticker)}
+                              <div className="flex items-center gap-1.5">
+                                <span className="underline-sweep font-semibold text-slate-900">
+                                  {shortTicker(pos.ticker)}
+                                </span>
+                                {pos._isIntraday && (
+                                  <span
+                                    className={`rounded-md px-1.5 py-0.5 text-[9px] font-semibold border ${
+                                      pos.direction === 'SHORT'
+                                        ? 'bg-rose-500/12 text-rose-700 border-rose-500/25'
+                                        : 'bg-indigo-500/12 text-indigo-700 border-indigo-500/25'
+                                    }`}
+                                  >
+                                    MIS {pos.direction}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-slate-500">
-                                {pos.quantity} sh · Avg{' '}
-                                {formatCurrency(pos.avg_buy_price, { market })}
+                                {pos.quantity} sh · Avg {formatCurrency(avgPx, { market })}
                               </div>
                             </div>
                             <div className="text-right font-mono tabular-nums whitespace-nowrap">
                               <div className="font-medium text-slate-900">
-                                {formatCurrency(pos.market_value, { market })}
+                                {pos._isIntraday
+                                  ? `Margin ${formatCurrency(pos.margin_blocked, { market })}`
+                                  : formatCurrency(pos.market_value, { market })}
                                 {isUS && (
                                   <span className="ml-1.5 text-[10px] font-normal text-slate-400">
-                                    {formatUsdInr(pos.market_value, usdInrRate)}
+                                    {formatUsdInr(
+                                      pos._isIntraday ? pos.margin_blocked : pos.market_value,
+                                      usdInrRate
+                                    )}
                                   </span>
                                 )}
                               </div>

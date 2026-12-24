@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from backend.portfolio import PortfolioStore
 
@@ -8,6 +8,10 @@ from .risk_rules import (
     DAILY_LOSS_LIMIT_PCT,
     DEFAULT_STOP_LOSS_PCT,
     DEFAULT_TARGET_PCT,
+    INTRADAY_MIN_HOLD_MINUTES,
+    INTRADAY_REENTRY_COOLDOWN_MINUTES,
+    INTRADAY_STOP_LOSS_PCT,
+    INTRADAY_TARGET_PCT,
     MAX_BUY_RSI,
     MAX_POSITION_WEIGHT,
     MIN_HOLD_MINUTES,
@@ -15,6 +19,7 @@ from .risk_rules import (
     build_trade_lesson,
     cash_reserve_pct,
     compute_daily_pnl_pct,
+    compute_total_equity_from_snapshot,
     fmt_signed_curr,
     minutes_since,
     recent_sell_cooldown_map,
@@ -92,11 +97,224 @@ def _score_stock(
     return score, reasons
 
 
+def _run_python_intraday_cycle(
+    store: PortfolioStore,
+    research_items: list[dict[str, Any]],
+    curr: str,
+    market_regime: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Run Intraday (MIS) LONG & SHORT strategy using 5x IN / 4x US leverage and tight 1:2 R:R."""
+    snapshot = store.get_snapshot()
+    cash = float(snapshot["cash_balance"])
+    intraday_positions = snapshot.get("intraday_positions", {})
+    orders_history = snapshot.get("orders", [])
+    lev = store.intraday_leverage()
+
+    quote_map = {item["symbol"]: item for item in research_items}
+    total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, lev)
+    max_margin_per_stock = total_equity * MAX_POSITION_WEIGHT
+    min_cash_reserve = total_equity * cash_reserve_pct(market_regime)
+    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity)
+    daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
+    recent_cooldown = recent_sell_cooldown_map(orders_history)
+    regime_name = str((market_regime or {}).get("regime") or "NEUTRAL").upper()
+
+    decisions: list[dict[str, Any]] = []
+    executed_orders: list[dict[str, Any]] = []
+
+    scored: list[tuple[int, dict[str, Any], list[str]]] = []
+    for item in research_items:
+        sc, rsn = _score_stock(item, curr=curr, market_regime=market_regime)
+        scored.append((sc, item, rsn))
+
+    # First pass: manage open intraday LONG & SHORT positions
+    for sym, pos in list(intraday_positions.items()):
+        item = quote_map.get(sym)
+        if not item:
+            continue
+        price = float(item["price"])
+        qty = int(pos["quantity"])
+        avg_entry = float(pos["avg_entry_price"])
+        direction = str(pos.get("direction", "LONG"))
+        pnl_pct = (
+            ((price - avg_entry) / avg_entry) * 100
+            if direction == "LONG"
+            else ((avg_entry - price) / avg_entry) * 100
+        ) if avg_entry > 0 else 0.0
+        est_pnl = (price - avg_entry) * qty if direction == "LONG" else (avg_entry - price) * qty
+        held_mins = minutes_since(pos.get("updated_at") or pos.get("date"))
+        sc, rsn = _score_stock(item, curr=curr, market_regime=market_regime)
+
+        exit_reason = None
+        if pnl_pct <= INTRADAY_STOP_LOSS_PCT:
+            exit_reason = f"Intraday MIS SL hit (<= {INTRADAY_STOP_LOSS_PCT}%)"
+        elif pnl_pct >= INTRADAY_TARGET_PCT:
+            exit_reason = f"Intraday MIS 1:2+ target reached (>= +{INTRADAY_TARGET_PCT}%)"
+        elif direction == "LONG" and sc <= -2 and (held_mins is None or held_mins >= INTRADAY_MIN_HOLD_MINUTES):
+            exit_reason = f"Bearish intraday reversal (Score {sc})"
+        elif direction == "SHORT" and sc >= 2 and (held_mins is None or held_mins >= INTRADAY_MIN_HOLD_MINUTES):
+            exit_reason = f"Bullish short-cover reversal (Score {sc:+d})"
+
+        if exit_reason:
+            close_side: Literal["BUY", "SELL"] = "SELL" if direction == "LONG" else "BUY"
+            order, snapshot = store.execute_trade(
+                ticker=sym,
+                side=close_side,
+                quantity=qty,
+                price=price,
+                price_source=str(item.get("price_source") or "LIVE_MARKET"),
+                market_status=str(item.get("market_status") or "OPEN"),
+                apply_charges=True,
+                product="INTRADAY",
+            )
+            executed_orders.append(order)
+            cash = float(snapshot["cash_balance"])
+            intraday_positions = snapshot.get("intraday_positions", {})
+            charges = float(order.get("charges") or 0.0)
+            realized = float(order.get("realized_pnl") or est_pnl)
+            tag = "PROFIT" if realized >= 0 else "LOSS"
+            lesson = build_trade_lesson(sym, curr, realized, pnl_pct, held_mins, item)
+            decisions.append(
+                {
+                    "competitor": "python",
+                    "ticker": sym,
+                    "action": close_side,
+                    "product": "INTRADAY",
+                    "direction": direction,
+                    "quantity": qty,
+                    "price": price,
+                    "charges": charges,
+                    "lesson": lesson,
+                    "score": sc,
+                    "thesis": f"[MIS {direction} EXIT {tag} {fmt_signed_curr(curr, realized)} / {pnl_pct:+.2f}% · Fee {curr}{charges:.2f}] {exit_reason}",
+                    "rsi_14": item.get("rsi_14"),
+                    "sma_20": item.get("sma_20"),
+                    "sma_50": item.get("sma_50"),
+                    "vwap": item.get("vwap"),
+                    "sma_200": item.get("sma_200"),
+                    "executed": True,
+                }
+            )
+
+    # Second pass: open new Intraday LONG (momentum >= +2 above VWAP) or SHORT (<= -2 below VWAP)
+    scored.sort(key=lambda tup: abs(tup[0]), reverse=True)
+    trades_opened = 0
+
+    for sc, item, rsn in scored:
+        sym = item["symbol"]
+        if sym in intraday_positions:
+            continue
+        price = float(item["price"])
+        above_vwap = bool(item.get("above_vwap", True))
+        rsi_val = float(item.get("rsi_14") or 50.0)
+        liquid_ok = bool(item.get("liquid", True))
+        news_risk = str(item.get("news_risk") or "NEUTRAL")
+        cooldown_ago = recent_cooldown.get(sym)
+        in_cooldown = cooldown_ago is not None and cooldown_ago < INTRADAY_REENTRY_COOLDOWN_MINUTES
+        deployable_cash = max(0.0, cash - min_cash_reserve)
+
+        want_long = sc >= (3 if regime_name == "BEARISH" else 2) and above_vwap and rsi_val <= MAX_BUY_RSI and news_risk != "HIGH_RISK"
+        want_short = sc <= (-2 if regime_name == "BEARISH" else -3) and (not above_vwap) and rsi_val >= 30.0
+
+        if (
+            not daily_loss_halted
+            and not in_cooldown
+            and liquid_ok
+            and trades_opened < 2
+            and (want_long or want_short)
+            and deployable_cash > (price / lev)
+        ):
+            margin_budget = min(deployable_cash, max_margin_per_stock, total_equity * 0.14)
+            qty = int((margin_budget * lev) // price)
+            if qty >= 1:
+                side: Literal["BUY", "SELL"] = "BUY" if want_long else "SELL"
+                direction = "LONG" if side == "BUY" else "SHORT"
+                order, snapshot = store.execute_trade(
+                    ticker=sym,
+                    side=side,
+                    quantity=qty,
+                    price=price,
+                    price_source=str(item.get("price_source") or "LIVE_MARKET"),
+                    market_status=str(item.get("market_status") or "OPEN"),
+                    apply_charges=True,
+                    product="INTRADAY",
+                )
+                executed_orders.append(order)
+                cash = float(snapshot["cash_balance"])
+                intraday_positions = snapshot.get("intraday_positions", {})
+                trades_opened += 1
+                charges = float(order.get("charges") or 0.0)
+                margin_used = float(order.get("margin_used") or 0.0)
+                sl_px = round(
+                    price * (1.0 + INTRADAY_STOP_LOSS_PCT / 100.0)
+                    if direction == "LONG"
+                    else price * (1.0 - INTRADAY_STOP_LOSS_PCT / 100.0),
+                    2,
+                )
+                tgt_px = round(
+                    price * (1.0 + INTRADAY_TARGET_PCT / 100.0)
+                    if direction == "LONG"
+                    else price * (1.0 - INTRADAY_TARGET_PCT / 100.0),
+                    2,
+                )
+                decisions.append(
+                    {
+                        "competitor": "python",
+                        "ticker": sym,
+                        "action": side,
+                        "product": "INTRADAY",
+                        "direction": direction,
+                        "quantity": qty,
+                        "price": price,
+                        "charges": charges,
+                        "stop_loss_price": sl_px,
+                        "target_price": tgt_px,
+                        "score": sc,
+                        "thesis": f"[MIS {direction} {lev:.0f}x · Margin {curr}{margin_used:,.0f} · SL {curr}{sl_px} · Target {curr}{tgt_px} · Fee {curr}{charges:.2f}] Quant {sc:+d} — " + "; ".join(rsn),
+                        "rsi_14": item.get("rsi_14"),
+                        "sma_20": item.get("sma_20"),
+                        "sma_50": item.get("sma_50"),
+                        "vwap": item.get("vwap"),
+                        "sma_200": item.get("sma_200"),
+                        "executed": True,
+                    }
+                )
+                continue
+
+        if not any(d["ticker"] == sym for d in decisions):
+            decisions.append(
+                {
+                    "competitor": "python",
+                    "ticker": sym,
+                    "action": "HOLD",
+                    "product": "INTRADAY",
+                    "quantity": 0,
+                    "price": price,
+                    "score": sc,
+                    "thesis": f"[MIS Scan] Quant {sc:+d} — " + "; ".join(rsn),
+                    "rsi_14": item.get("rsi_14"),
+                    "sma_20": item.get("sma_20"),
+                    "sma_50": item.get("sma_50"),
+                    "vwap": item.get("vwap"),
+                    "sma_200": item.get("sma_200"),
+                    "executed": False,
+                }
+            )
+
+    return {
+        "competitor": "python",
+        "engine": f"Python Quant MIS ({lev:.0f}x Long/Short + VWAP)",
+        "decisions": decisions,
+        "orders": executed_orders,
+    }
+
+
 def run_python_quant_cycle(
     store: PortfolioStore,
     research_items: list[dict[str, Any]],
     market: str | None = None,
     market_regime: dict[str, Any] | None = None,
+    trading_style: Literal["SWING", "INTRADAY"] = "SWING",
 ) -> dict[str, Any]:
     """Run deterministic algorithmic strategy enforcing all 13 institutional rules."""
     if market is not None:
@@ -104,17 +322,16 @@ def run_python_quant_cycle(
     else:
         curr = getattr(store, "_currency_symbol", "₹")
 
+    if str(trading_style).upper() == "INTRADAY":
+        return _run_python_intraday_cycle(store, research_items, curr, market_regime)
+
     snapshot = store.get_snapshot()
     cash = float(snapshot["cash_balance"])
     positions = snapshot.get("positions", {})
     orders_history = snapshot.get("orders", [])
 
     quote_map = {item["symbol"]: item for item in research_items}
-    market_val = sum(
-        int(pos["quantity"]) * float(quote_map.get(sym, {}).get("price", pos["avg_buy_price"]))
-        for sym, pos in positions.items()
-    )
-    total_equity = cash + market_val
+    total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, store.intraday_leverage())
     max_per_stock = total_equity * MAX_POSITION_WEIGHT
     min_cash_reserve = total_equity * cash_reserve_pct(market_regime)
     daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity)

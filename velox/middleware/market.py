@@ -232,11 +232,20 @@ SYMBOL_ALIASES: dict[str, list[str]] = {
 }
 
 TIMEFRAME_CONFIG: dict[str, tuple[str, str]] = {
+    "1MIN": ("1d", "1m"),
     "1D": ("1d", "5m"),
     "1W": ("5d", "15m"),
     "1M": ("1mo", "1h"),
     "1Y": ("1y", "1d"),
 }
+
+
+def normalize_timeframe(raw_tf: str) -> str:
+    cleaned = (raw_tf or "1M").strip()
+    if cleaned == "1m":
+        return "1MIN"
+    tf = cleaned.upper()
+    return tf if tf in TIMEFRAME_CONFIG else "1M"
 
 US_EXCHANGE_CODES = {
     "NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS", "NAS", "NYS",
@@ -552,7 +561,7 @@ class MarketDataService:
     def _fetch_history_sync(self, symbol: str, timeframe: str, market: MarketCode) -> dict[str, Any]:
         period, interval = TIMEFRAME_CONFIG[timeframe]
         last_error: Exception | None = None
-        use_prepost = market == "US" and timeframe in ("1D", "1W")
+        use_prepost = market == "US" and timeframe in ("1MIN", "1D", "1W")
 
         for candidate in self._candidate_symbols(symbol):
             try:
@@ -561,9 +570,10 @@ class MarketDataService:
                     period=period, interval=interval, auto_adjust=False, prepost=use_prepost
                 )
 
-                if timeframe == "1D" and (df is None or df.empty):
+                if timeframe in ("1MIN", "1D") and (df is None or df.empty):
+                    fallback_interval = "1m" if timeframe == "1MIN" else "5m"
                     df = ticker.history(
-                        period="5d", interval="5m", auto_adjust=False, prepost=use_prepost
+                        period="5d", interval=fallback_interval, auto_adjust=False, prepost=use_prepost
                     )
                     if df is not None and not df.empty:
                         latest_date = df.index[-1].date()
@@ -628,9 +638,7 @@ class MarketDataService:
     def get_history(self, raw_symbol: str, timeframe: str = "1M", market: str = "IN") -> dict[str, Any]:
         mkt = normalize_market(market)
         symbol = normalize_symbol(raw_symbol, mkt)
-        tf = timeframe.upper()
-        if tf not in TIMEFRAME_CONFIG:
-            tf = "1M"
+        tf = normalize_timeframe(timeframe)
 
         cache_key = (mkt, symbol, tf)
         with self._lock:

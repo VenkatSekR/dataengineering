@@ -33,7 +33,7 @@ const CLOSED_POLL_MS = 15000;
 const NAV_STORAGE_KEY = 'velox_nav_state_v2';
 const VALID_MARKETS = new Set(['IN', 'US']);
 const VALID_PAGES = new Set(['terminal', 'portfolio', 'arena']);
-const VALID_TFS = new Set(['1D', '1W', '1M', '1Y']);
+const VALID_TFS = new Set(['1MIN', '1D', '1W', '1M', '1Y']);
 
 function emptyPortfolio(market = 'IN') {
   return {
@@ -47,6 +47,7 @@ function emptyPortfolio(market = 'IN') {
     unrealized_pnl: 0,
     unrealized_pnl_pct: 0,
     positions: [],
+    intraday_positions: [],
     orders: [],
   };
 }
@@ -573,13 +574,17 @@ export default function App() {
     return portfolio.positions?.find((p) => p.ticker === activeSymbol) || null;
   }, [portfolio.positions, activeSymbol]);
 
+  const currentIntradayPosition = useMemo(() => {
+    return portfolio.intraday_positions?.find((p) => p.ticker === activeSymbol) || null;
+  }, [portfolio.intraday_positions, activeSymbol]);
+
   const handleExecuteTrade = useCallback(
-    async ({ ticker, side, quantity }) => {
+    async ({ ticker, side, quantity, product = 'DELIVERY' }) => {
       const mkt = marketRef.current;
       const prevPortfolio = portfolio;
       const execPrice = Number(activeQuote?.price ?? 0);
 
-      if (execPrice > 0) {
+      if (execPrice > 0 && product === 'DELIVERY') {
         const orderTotal = Math.round(execPrice * quantity * 100) / 100;
         const optimisticPositions = [...(portfolio.positions || [])];
         const idx = optimisticPositions.findIndex((p) => p.ticker === ticker);
@@ -651,7 +656,7 @@ export default function App() {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ticker, side, quantity }),
+          body: JSON.stringify({ ticker, side, quantity, product }),
         });
         if (res.status === 401) {
           setPortfolio(prevPortfolio);
@@ -730,25 +735,71 @@ export default function App() {
   );
 
   const handleToggleAutopilot = useCallback(
-    async (enabled) => {
+    async (enabled, intervalMinutes = null, tradingStyle = null) => {
       const mkt = marketRef.current;
       try {
+        const payload = { enabled };
+        if (intervalMinutes !== null && intervalMinutes !== undefined) {
+          payload.interval_minutes = intervalMinutes;
+        }
+        if (tradingStyle) {
+          payload.trading_style = tradingStyle;
+        }
         const res = await fetch(`/api/arena/autopilot?market=${mkt}`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled }),
+          body: JSON.stringify(payload),
         });
         if (res.ok && mkt === marketRef.current) {
-          setArena(await res.json());
+          const data = await res.json();
+          setArena(data);
+          const styleTag = data?.autopilot?.trading_style === 'INTRADAY' ? 'Intraday MIS' : 'Swing';
           pushToast(
             'success',
-            `${mkt} Autopilot Updated`,
-            enabled ? `Enabled during ${mkt} market hours.` : 'Paused.'
+            `${mkt} Autopilot (${styleTag})`,
+            enabled
+              ? `Every ${data?.autopilot?.interval_minutes || 30}m during ${mkt} market hours.`
+              : 'Paused.'
           );
         }
       } catch {
         pushToast('error', 'Network Error', 'Failed to update autopilot.');
+      }
+    },
+    [pushToast]
+  );
+
+  const handleSquareOffIntraday = useCallback(
+    async (target = 'human') => {
+      const mkt = marketRef.current;
+      try {
+        const res = await fetch(`/api/intraday/square-off?market=${mkt}`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target }),
+        });
+        if (res.status === 401) {
+          setAuthenticated(false);
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          pushToast('error', 'Square-Off Failed', data.detail || 'Could not square off MIS positions.');
+          return;
+        }
+        if (data.portfolio && mkt === marketRef.current) setPortfolio(data.portfolio);
+        if (data.arena && mkt === marketRef.current) setArena(data.arena);
+        pushToast(
+          'success',
+          `MIS Square-Off Complete`,
+          data.closed_count > 0
+            ? `Closed ${data.closed_count} intraday position${data.closed_count === 1 ? '' : 's'}.`
+            : 'No open intraday positions to close.'
+        );
+      } catch {
+        pushToast('error', 'Network Error', 'Could not reach Velox backend.');
       }
     },
     [pushToast]
@@ -951,6 +1002,7 @@ export default function App() {
             onRefreshArena={fetchArena}
             onRunCycle={handleRunArenaCycle}
             onToggleAutopilot={handleToggleAutopilot}
+            onSquareOffIntraday={handleSquareOffIntraday}
             onResetBots={() => {
               setResetScope('bots');
               setResetOpen(true);
@@ -964,6 +1016,7 @@ export default function App() {
             usdInrRate={usdInrRate}
             portfolio={portfolio}
             onSelectStockInTerminal={handleSelectSymbol}
+            onSquareOffIntraday={handleSquareOffIntraday}
             onOpenReset={() => {
               setResetScope('human');
               setResetOpen(true);
@@ -982,6 +1035,7 @@ export default function App() {
                   timeframe={timeframe}
                   onTimeframeChange={setTimeframe}
                   position={currentPosition}
+                  intradayPosition={currentIntradayPosition}
                   marketClock={marketClock}
                   isRefreshing={isRefreshing}
                 />
@@ -995,6 +1049,7 @@ export default function App() {
                   quote={activeQuote}
                   cashBalance={portfolio.cash_balance}
                   position={currentPosition}
+                  intradayPosition={currentIntradayPosition}
                   marketClock={marketClock}
                   onExecuteTrade={handleExecuteTrade}
                 />
@@ -1005,10 +1060,12 @@ export default function App() {
               market={market}
               usdInrRate={usdInrRate}
               positions={portfolio.positions}
+              intradayPositions={portfolio.intraday_positions || []}
               orders={portfolio.orders}
               activeSymbol={activeSymbol}
               onSelectSymbol={handleSelectSymbol}
               onOpenPortfolio={() => setActivePage('portfolio')}
+              onSquareOffIntraday={handleSquareOffIntraday}
             />
           </>
         )}

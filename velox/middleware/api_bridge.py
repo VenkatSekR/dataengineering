@@ -74,7 +74,8 @@ def enrich_portfolio(
 ) -> dict:
     """Join stored portfolio positions with cached market quotes."""
     positions_dict: dict = snapshot.get("positions", {})
-    tickers = list(positions_dict.keys())
+    intraday_dict: dict = snapshot.get("intraday_positions", {})
+    tickers = list(set(list(positions_dict.keys()) + list(intraday_dict.keys())))
     quotes = market_service.get_quotes(tickers, market=market) if tickers else {}
 
     enriched_positions = []
@@ -100,6 +101,8 @@ def enrich_portfolio(
             {
                 "ticker": ticker,
                 "name": quote["name"] if quote else ticker.replace(".NS", ""),
+                "product": "DELIVERY",
+                "direction": "LONG",
                 "quantity": qty,
                 "avg_buy_price": round(avg_price, 2),
                 "current_price": round(current_price, 2),
@@ -113,15 +116,71 @@ def enrich_portfolio(
             }
         )
 
+    enriched_intraday = []
+    intraday_margin_used = 0.0
+    intraday_notional_value = 0.0
+    intraday_unrealized_pnl = 0.0
+    default_lev = 4.0 if str(market).upper() == "US" else 5.0
+
+    for ticker, pos in intraday_dict.items():
+        qty = int(pos["quantity"])
+        avg_entry = float(pos["avg_entry_price"])
+        direction = str(pos.get("direction", "LONG"))
+        leverage = float(pos.get("leverage", default_lev))
+        margin_blocked = round(float(pos.get("margin_blocked", round((qty * avg_entry) / leverage, 2))), 2)
+        quote = quotes.get(ticker)
+        current_price = float(quote["price"]) if quote else avg_entry
+        cost_basis = round(qty * avg_entry, 2)
+        pos_notional = round(qty * current_price, 2)
+        pnl = (
+            round((current_price - avg_entry) * qty, 2)
+            if direction == "LONG"
+            else round((avg_entry - current_price) * qty, 2)
+        )
+        pnl_pct = round((pnl / cost_basis) * 100, 2) if cost_basis > 0 else 0.0
+        margin_roi_pct = round((pnl / margin_blocked) * 100, 2) if margin_blocked > 0 else 0.0
+
+        intraday_margin_used += margin_blocked
+        intraday_notional_value += pos_notional
+        intraday_unrealized_pnl += pnl
+
+        enriched_intraday.append(
+            {
+                "ticker": ticker,
+                "name": quote["name"] if quote else ticker.replace(".NS", ""),
+                "product": "INTRADAY",
+                "direction": direction,
+                "leverage": leverage,
+                "quantity": qty,
+                "avg_entry_price": round(avg_entry, 2),
+                "avg_buy_price": round(avg_entry, 2),
+                "current_price": round(current_price, 2),
+                "day_change": quote.get("change", 0.0) if quote else 0.0,
+                "day_change_percent": quote.get("change_percent", 0.0) if quote else 0.0,
+                "margin_blocked": margin_blocked,
+                "cost_basis": cost_basis,
+                "market_value": pos_notional,
+                "unrealized_pnl": pnl,
+                "unrealized_pnl_pct": pnl_pct,
+                "margin_roi_pct": margin_roi_pct,
+                "date": pos.get("date") or pos.get("updated_at"),
+            }
+        )
+
     enriched_positions.sort(key=lambda item: item["market_value"], reverse=True)
+    enriched_intraday.sort(key=lambda item: abs(item["unrealized_pnl"]), reverse=True)
     starting_balance = round(float(snapshot["starting_balance"]), 2)
     cash_balance = round(float(snapshot["cash_balance"]), 2)
     invested_value = round(invested_value, 2)
     market_value = round(market_value, 2)
-    total_equity = round(cash_balance + market_value, 2)
-    unrealized_pnl_total = round(market_value - invested_value, 2)
+    intraday_margin_used = round(intraday_margin_used, 2)
+    intraday_notional_value = round(intraday_notional_value, 2)
+    intraday_unrealized_pnl = round(intraday_unrealized_pnl, 2)
+    total_equity = round(cash_balance + market_value + intraday_margin_used + intraday_unrealized_pnl, 2)
+    unrealized_pnl_total = round((market_value - invested_value) + intraday_unrealized_pnl, 2)
+    deployed_capital = round(invested_value + intraday_margin_used, 2)
     unrealized_pnl_pct_total = (
-        round((unrealized_pnl_total / invested_value) * 100, 2) if invested_value > 0 else 0.0
+        round((unrealized_pnl_total / deployed_capital) * 100, 2) if deployed_capital > 0 else 0.0
     )
 
     orders = snapshot.get("orders", [])
@@ -132,6 +191,7 @@ def enrich_portfolio(
         total_equity=total_equity,
         unrealized_pnl=unrealized_pnl_total,
         enriched_positions=enriched_positions,
+        enriched_intraday=enriched_intraday,
         orders=orders,
     )
 
@@ -142,10 +202,14 @@ def enrich_portfolio(
         "cash_balance": cash_balance,
         "invested_value": invested_value,
         "market_value": market_value,
+        "intraday_margin_used": intraday_margin_used,
+        "intraday_notional_value": intraday_notional_value,
+        "intraday_unrealized_pnl": intraday_unrealized_pnl,
         "total_equity": total_equity,
         "unrealized_pnl": unrealized_pnl_total,
         "unrealized_pnl_pct": unrealized_pnl_pct_total,
         "positions": enriched_positions,
+        "intraday_positions": enriched_intraday,
         "orders": orders,
         "simulation": simulation,
         "updated_at": snapshot.get("updated_at"),
@@ -169,6 +233,7 @@ def _compute_simulation_analytics(
     total_equity: float,
     unrealized_pnl: float,
     enriched_positions: list[dict],
+    enriched_intraday: list[dict],
     orders: list[dict],
 ) -> dict:
     buy_orders = 0
@@ -184,17 +249,17 @@ def _compute_simulation_analytics(
             buy_orders += 1
         elif side == "SELL":
             sell_orders += 1
-            rpnl = ord_item.get("realized_pnl")
-            if rpnl is not None:
-                val = float(rpnl)
-                realized_pnl_total += val
-                closed_pnls.append(
-                    {
-                        "ticker": ord_item.get("ticker", ""),
-                        "realized_pnl": round(val, 2),
-                        "timestamp": ord_item.get("timestamp", ""),
-                    }
-                )
+        rpnl = ord_item.get("realized_pnl")
+        if rpnl is not None:
+            val = float(rpnl)
+            realized_pnl_total += val
+            closed_pnls.append(
+                {
+                    "ticker": ord_item.get("ticker", ""),
+                    "realized_pnl": round(val, 2),
+                    "timestamp": ord_item.get("timestamp", ""),
+                }
+            )
 
     winning_trades = sum(1 for c in closed_pnls if c["realized_pnl"] > 0)
     losing_trades = sum(1 for c in closed_pnls if c["realized_pnl"] < 0)
@@ -209,7 +274,7 @@ def _compute_simulation_analytics(
         round((total_return / starting_balance) * 100, 2) if starting_balance > 0 else 0.0
     )
 
-    # Allocation breakdown (holdings + cash reserve)
+    # Allocation breakdown (delivery holdings + intraday margin + cash reserve)
     allocation = []
     for pos in enriched_positions:
         val = float(pos["market_value"])
@@ -219,6 +284,21 @@ def _compute_simulation_analytics(
                 "label": pos["ticker"].replace(".NS", ""),
                 "ticker": pos["ticker"],
                 "value": round(val, 2),
+                "pct": pct,
+                "pnl": pos["unrealized_pnl"],
+                "pnl_pct": pos["unrealized_pnl_pct"],
+                "is_cash": False,
+            }
+        )
+    for pos in enriched_intraday:
+        equity_slice = round(float(pos["margin_blocked"]) + float(pos["unrealized_pnl"]), 2)
+        pct = round((max(0.0, equity_slice) / total_equity) * 100, 1) if total_equity > 0 else 0.0
+        dir_tag = "S" if pos.get("direction") == "SHORT" else "L"
+        allocation.append(
+            {
+                "label": f"{pos['ticker'].replace('.NS', '')} MIS-{dir_tag}",
+                "ticker": pos["ticker"],
+                "value": max(0.0, equity_slice),
                 "pct": pct,
                 "pnl": pos["unrealized_pnl"],
                 "pnl_pct": pos["unrealized_pnl_pct"],
@@ -239,7 +319,7 @@ def _compute_simulation_analytics(
             }
         )
 
-    # Chronological equity curve reconstruction
+    # Chronological equity curve reconstruction (supports Delivery + Intraday MIS Long & Short)
     now_ts = int(datetime.now(timezone.utc).timestamp())
     equity_curve: list[dict] = []
     chronological = list(reversed(orders))
@@ -251,6 +331,7 @@ def _compute_simulation_analytics(
 
         running_cash = starting_balance
         held_qty: dict[str, int] = {}
+        open_intraday: dict[str, dict] = {}
         last_price: dict[str, float] = {}
         prev_ts = start_ts
 
@@ -259,26 +340,70 @@ def _compute_simulation_analytics(
             qty = int(ord_item.get("quantity") or 0)
             px = float(ord_item.get("price") or 0.0)
             tot = float(ord_item.get("total") or 0.0)
+            charges = float(ord_item.get("charges") or 0.0)
             side = ord_item.get("side")
+            prod = ord_item.get("product", "DELIVERY")
 
-            if side == "BUY":
-                running_cash -= tot
+            if prod == "INTRADAY":
+                pos = open_intraday.get(sym)
+                is_opening = (
+                    pos is None
+                    or (pos["direction"] == "LONG" and side == "BUY")
+                    or (pos["direction"] == "SHORT" and side == "SELL")
+                )
+                margin_used = float(ord_item.get("margin_used") or round(tot / 5.0, 2))
+                if is_opening:
+                    running_cash -= (margin_used + charges)
+                    if pos:
+                        old_q = pos["qty"]
+                        new_q = old_q + qty
+                        pos["avg"] = ((old_q * pos["avg"]) + tot) / new_q if new_q > 0 else px
+                        pos["qty"] = new_q
+                        pos["margin"] += margin_used
+                    else:
+                        open_intraday[sym] = {
+                            "direction": "LONG" if side == "BUY" else "SHORT",
+                            "qty": qty,
+                            "avg": px,
+                            "margin": margin_used,
+                        }
+                else:
+                    rpnl = float(ord_item.get("realized_pnl") or 0.0)
+                    running_cash += (margin_used + rpnl)
+                    rem_q = max(0, pos["qty"] - qty)
+                    if rem_q == 0:
+                        del open_intraday[sym]
+                    else:
+                        pos["qty"] = rem_q
+                        pos["margin"] = max(0.0, pos["margin"] - margin_used)
+            elif side == "BUY":
+                running_cash -= (tot + charges)
                 held_qty[sym] = held_qty.get(sym, 0) + qty
             elif side == "SELL":
-                running_cash += tot
+                running_cash += (tot - charges)
                 held_qty[sym] = max(0, held_qty.get(sym, 0) - qty)
             if px > 0:
                 last_price[sym] = px
 
-            mark_to_market = sum(
+            delivery_mtm = sum(
                 q * last_price.get(s, 0.0) for s, q in held_qty.items() if q > 0
+            )
+            intraday_mtm = sum(
+                pos["margin"]
+                + (
+                    (last_price.get(s, pos["avg"]) - pos["avg"]) * pos["qty"]
+                    if pos["direction"] == "LONG"
+                    else (pos["avg"] - last_price.get(s, pos["avg"])) * pos["qty"]
+                )
+                for s, pos in open_intraday.items()
+                if pos["qty"] > 0
             )
             ts = _parse_iso_ts(ord_item.get("timestamp"), prev_ts + 1)
             if ts <= prev_ts:
                 ts = prev_ts + 1
             prev_ts = ts
             equity_curve.append(
-                {"time": ts, "value": round(running_cash + mark_to_market, 2)}
+                {"time": ts, "value": round(running_cash + delivery_mtm + intraday_mtm, 2)}
             )
 
         final_ts = max(now_ts, prev_ts + 1)

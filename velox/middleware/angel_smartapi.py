@@ -20,6 +20,7 @@ DEFAULT_MASTER_CACHE = VELOX_ROOT / ".runtime" / "nse_scrip_master.json"
 SCRIP_MASTER_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 
 NSE_TIMEFRAME_MAP: dict[str, tuple[str, int]] = {
+    "1MIN": ("ONE_MINUTE", 2),
     "1D": ("FIVE_MINUTE", 5),
     "1W": ("FIFTEEN_MINUTE", 7),
     "1M": ("ONE_HOUR", 35),
@@ -558,7 +559,8 @@ class AngelSmartAPIClient:
         info = self.resolve_symbol(raw_symbol)
         if not info:
             return None
-        interval_name, days_back = NSE_TIMEFRAME_MAP.get(timeframe.upper(), ("ONE_HOUR", 35))
+        tf = "1MIN" if timeframe.strip() == "1m" else timeframe.strip().upper()
+        interval_name, days_back = NSE_TIMEFRAME_MAP.get(tf, ("ONE_HOUR", 35))
         now_ist = datetime.now(IST)
         from_ist = now_ist - timedelta(days=days_back)
 
@@ -589,7 +591,7 @@ class AngelSmartAPIClient:
         if not rows:
             return None
 
-        if timeframe.upper() == "1D":
+        if tf in ("1MIN", "1D"):
             latest_date = str(rows[-1][0])[:10]
             rows = [r for r in rows if str(r[0])[:10] == latest_date]
 
@@ -616,7 +618,7 @@ class AngelSmartAPIClient:
         return {
             "symbol": info["symbol"],
             "market": "IN",
-            "timeframe": timeframe.upper(),
+            "timeframe": tf,
             "interval": interval_name,
             "candles": candles,
             "provider": "SMARTAPI_HIST",
