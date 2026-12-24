@@ -264,10 +264,6 @@ def normalize_symbol(raw_symbol: str, market: str = "IN") -> str:
     return f"{cleaned}.NS"
 
 
-def normalize_nse_symbol(raw_symbol: str) -> str:
-    return normalize_symbol(raw_symbol, market="IN")
-
-
 def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
         num = float(value)

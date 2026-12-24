@@ -109,7 +109,7 @@ export default function SmartApiModal({
             <div
               className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
                 isConnected
-                  ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-600'
+                  ? 'bg-[#0066FF]/12 border-[#0066FF]/25 text-[#0066FF]'
                   : 'bg-sky-500/12 border-sky-500/25 text-sky-600'
               }`}
             >
@@ -139,12 +139,12 @@ export default function SmartApiModal({
             <span className="text-slate-500">Session Status</span>
             <span
               className={`animate-badge-pop inline-flex items-center gap-1.5 font-semibold ${
-                isConnected ? 'text-emerald-600' : 'text-slate-600'
+                isConnected ? 'text-[#0066FF]' : 'text-slate-600'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                  isConnected ? 'bg-[#0066FF] animate-pulse' : 'bg-slate-400'
                 }`}
               />
               {isConnected
@@ -168,7 +168,7 @@ export default function SmartApiModal({
             <div className="flex items-center justify-between">
               <span className="text-slate-500">Live Ticks / Subscribed</span>
               <span className="inline-flex items-center gap-1 font-mono text-slate-700">
-                <Activity className="h-3 w-3 text-emerald-600" />
+                <Activity className="h-3 w-3 text-[#0066FF]" />
                 {status?.tick_count ?? 0} ticks · {status?.subscribed_count ?? 0} NSE
                 {status?.last_tick_at ? ` (${status.last_tick_at})` : ''}
               </span>
@@ -220,8 +220,8 @@ export default function SmartApiModal({
             onChange={(e) => setTotpSecret(e.target.value)}
           />
 
-          <div className="flex items-start gap-2 rounded-xl bg-emerald-500/[0.06] border border-emerald-500/15 px-3 py-2 text-[11px] text-slate-600">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
+          <div className="flex items-start gap-2 rounded-xl bg-[#0066FF]/[0.06] border border-[#0066FF]/15 px-3 py-2 text-[11px] text-slate-600">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#0066FF] mt-0.5" />
             <span>
               Stored strictly locally &amp; gitignored (`smartapi_config.json`). Zero real-money
               orders are placed — used strictly as Velox’s **IN NSE** live quote &amp; chart feed.
@@ -238,7 +238,7 @@ export default function SmartApiModal({
             <ProgressMorphButton
               status={connectState}
               disabled={!canConnect}
-              tone="emerald"
+              tone="blue"
               idleLabel={
                 isConnected
                   ? 'Reconnect / Update SmartAPI'

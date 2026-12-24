@@ -22,5 +22,6 @@ agent/agent_us_config.json
 agent/agent_logs.json
 agent/agent_us_logs.json
 .runtime/
+logs/
 *.log
 .DS_Store

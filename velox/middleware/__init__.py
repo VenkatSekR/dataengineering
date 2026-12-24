@@ -7,7 +7,6 @@ from .market import (
     get_nse_market_clock,
     get_us_market_clock,
     normalize_market,
-    normalize_nse_symbol,
     normalize_symbol,
 )
 from .api_bridge import configure_middleware, enrich_portfolio
@@ -21,7 +20,6 @@ __all__ = [
     "get_nse_market_clock",
     "get_us_market_clock",
     "normalize_market",
-    "normalize_nse_symbol",
     "normalize_symbol",
     "configure_middleware",
     "enrich_portfolio",

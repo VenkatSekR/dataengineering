@@ -26,10 +26,6 @@ export function formatCurrency(
   return num < 0 ? `-${symbol}${formatted}` : `${symbol}${formatted}`;
 }
 
-export function formatINR(value, options = {}) {
-  return formatCurrency(value, { ...options, market: 'IN' });
-}
-
 export function formatUsdInr(
   usdValue,
   usdInrRate = DEFAULT_USD_INR,
@@ -105,10 +101,6 @@ export function formatTimestampMarket(isoString, market = 'IN') {
   } catch {
     return isoString;
   }
-}
-
-export function formatTimestampIST(isoString) {
-  return formatTimestampMarket(isoString, 'IN');
 }
 
 export function formatTimestampDual(isoString, market = 'IN') {

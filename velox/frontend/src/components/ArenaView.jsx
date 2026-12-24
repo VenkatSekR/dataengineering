@@ -512,7 +512,7 @@ export default function ArenaView({
                 <div className="glass-subpanel rounded-xl p-3 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">{market} Session</span>
-                    <span className={`font-medium ${marketOpen ? 'text-emerald-600' : 'text-slate-700'}`}>
+                    <span className={`font-medium ${marketOpen ? 'text-[#0066FF]' : 'text-slate-700'}`}>
                       {marketOpen
                         ? `${arena?.market_clock?.market_status || 'OPEN'} (Autopilot Active)`
                         : 'CLOSED (Manual Run Available)'}
@@ -572,7 +572,7 @@ export default function ArenaView({
                           const ts = formatTimestampDual(autopilot.next_run_at, market);
                           return (
                             <>
-                              <div className="font-medium text-emerald-700">{ts.primary}</div>
+                              <div className="font-medium text-[#0066FF]">{ts.primary}</div>
                               {ts.ist && <div className="text-[10px] text-sky-700">{ts.ist}</div>}
                             </>
                           );
