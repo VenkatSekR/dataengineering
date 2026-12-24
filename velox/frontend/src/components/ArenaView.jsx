@@ -7,7 +7,6 @@ import {
   Play,
   Sparkles,
   Trophy,
-  User,
 } from 'lucide-react';
 import AnimatedNumber from './AnimatedNumber';
 import {
@@ -44,11 +43,6 @@ const TRADING_STYLE_OPTIONS = [
 const INTERVAL_OPTIONS = [5, 15, 30];
 
 const COMPETITOR_META = {
-  human: {
-    icon: <User className="h-4 w-4 text-emerald-600" />,
-    pillBg: 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25',
-    lineColor: '#059669',
-  },
   ai: {
     icon: <Sparkles className="h-4 w-4 text-indigo-600" />,
     pillBg: 'bg-indigo-500/12 text-indigo-700 border-indigo-500/25',
@@ -76,7 +70,7 @@ export default function ArenaView({
   const isUS = market === 'US';
   const chartContainerRef = useRef(null);
   const chartRef = useRef(null);
-  const seriesRefs = useRef({ human: null, ai: null, python: null });
+  const seriesRefs = useRef({ ai: null, python: null });
   const baselineRef = useRef(null);
 
   const [runStatus, setRunStatus] = useState('idle');
@@ -176,11 +170,6 @@ export default function ArenaView({
       },
     });
 
-    seriesRefs.current.human = chart.addLineSeries({
-      color: COMPETITOR_META.human.lineColor,
-      lineWidth: 2,
-      title: 'You',
-    });
     seriesRefs.current.ai = chart.addLineSeries({
       color: COMPETITOR_META.ai.lineColor,
       lineWidth: 2,
@@ -207,7 +196,7 @@ export default function ArenaView({
       observer.disconnect();
       chart.remove();
       chartRef.current = null;
-      seriesRefs.current = { human: null, ai: null, python: null };
+      seriesRefs.current = { ai: null, python: null };
       baselineRef.current = null;
     };
   }, [market]);
@@ -216,7 +205,7 @@ export default function ArenaView({
     const chart = chartRef.current;
     if (!chart) return;
 
-    ['human', 'ai', 'python'].forEach((id) => {
+    ['ai', 'python'].forEach((id) => {
       const series = seriesRefs.current[id];
       const curve = competitors?.[id]?.simulation?.equity_curve || [];
       if (series && curve.length > 0) {
@@ -224,18 +213,18 @@ export default function ArenaView({
       }
     });
 
-    if (baselineRef.current && seriesRefs.current.human) {
+    if (baselineRef.current && seriesRefs.current.ai) {
       try {
-        seriesRefs.current.human.removePriceLine(baselineRef.current);
+        seriesRefs.current.ai.removePriceLine(baselineRef.current);
       } catch {
         // ignore
       }
       baselineRef.current = null;
     }
 
-    const startCap = Number(competitors?.human?.starting_balance ?? 100000);
-    if (seriesRefs.current.human && startCap > 0) {
-      baselineRef.current = seriesRefs.current.human.createPriceLine({
+    const startCap = Number(competitors?.ai?.starting_balance ?? 100000);
+    if (seriesRefs.current.ai && startCap > 0) {
+      baselineRef.current = seriesRefs.current.ai.createPriceLine({
         price: startCap,
         color: '#94A3B8',
         lineWidth: 1,
@@ -287,104 +276,127 @@ export default function ArenaView({
 
   return (
     <div className="flex flex-col gap-3.5 sm:gap-4">
-      {/* 1. 3-Way Leaderboard */}
-      <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {leaderboard.map((row, idx) => {
-          const meta = COMPETITOR_META[row.id] || COMPETITOR_META.human;
-          const isPositive = row.total_return >= 0;
-          return (
-            <ScrollReveal key={row.id} index={idx}>
-              <VelocityTiltCard maxTilt={3.2} className="h-full">
-                <div className="glass-panel rounded-2xl p-4 sm:p-5 h-full">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
+      {/* 1. AI vs. Python Head-to-Head Leaderboard */}
+      <section className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+        {leaderboard
+          .filter((row) => row.id === 'ai' || row.id === 'python')
+          .map((row, idx) => {
+            const meta = COMPETITOR_META[row.id] || COMPETITOR_META.ai;
+            const isPositive = row.total_return >= 0;
+            const isLeader = row.rank === 1;
+            return (
+              <ScrollReveal key={row.id} index={idx}>
+                <VelocityTiltCard maxTilt={3.0} className="h-full">
+                  <div
+                    className={`glass-panel rounded-2xl p-4 sm:p-5 h-full border ${
+                      isLeader
+                        ? row.id === 'ai'
+                          ? 'border-indigo-500/30'
+                          : 'border-amber-500/30'
+                        : 'border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`flex h-10 w-10 items-center justify-center rounded-xl border ${meta.pillBg}`}
+                        >
+                          {meta.icon}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+                              {row.name}
+                            </h2>
+                            <span
+                              key={`${row.id}-${row.rank}`}
+                              className={`animate-badge-pop inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-semibold ${
+                                isLeader
+                                  ? 'bg-amber-500/15 text-amber-800 border border-amber-500/30'
+                                  : 'bg-slate-900/[0.06] text-slate-600'
+                              }`}
+                            >
+                              {isLeader && <Trophy className="h-2.5 w-2.5 text-amber-500" />}
+                              #{row.rank} {isLeader ? 'Leader' : ''}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate max-w-[260px]">
+                            {row.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-baseline justify-between">
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                          Total Equity
+                        </div>
+                        <div className="text-2xl font-semibold tracking-tight text-slate-900">
+                          <AnimatedNumber market={market} value={row.total_equity} />
+                        </div>
+                        {isUS && (
+                          <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                            {formatUsdInr(row.total_equity, usdInrRate)}
+                          </div>
+                        )}
+                      </div>
                       <div
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl border ${meta.pillBg}`}
+                        className={`text-right text-xs sm:text-sm font-semibold tabular-nums ${
+                          isPositive ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
                       >
-                        {meta.icon}
+                        <div>{formatCurrency(row.total_return, { market, signed: true })}</div>
+                        <div className="font-mono text-[11px]">
+                          ({formatPercent(row.total_return_pct)})
+                        </div>
+                        {isUS && (
+                          <div className="font-mono text-[10px] font-normal opacity-80">
+                            {formatUsdInr(row.total_return, usdInrRate, { signed: true })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3.5 grid grid-cols-4 gap-2 border-t border-slate-900/[0.06] pt-3 text-[11px]">
+                      <div>
+                        <div className="text-slate-400">Cash</div>
+                        <div className="font-mono font-medium text-slate-700 tabular-nums">
+                          {formatCurrency(row.cash_balance, { market, decimals: 0 })}
+                        </div>
+                        {isUS && (
+                          <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                            {formatUsdInr(row.cash_balance, usdInrRate)}
+                          </div>
+                        )}
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
-                          <h2 className="text-sm font-semibold text-slate-900">{row.name}</h2>
-                          <span
-                            key={`${row.id}-${row.rank}`}
-                            className="animate-badge-pop inline-flex items-center gap-1 rounded-full bg-slate-900/[0.06] px-2 py-0.5 text-[10px] font-mono font-semibold text-slate-700"
-                          >
-                            {row.rank === 1 && <Trophy className="h-2.5 w-2.5 text-amber-500" />}
-                            #{row.rank}
-                          </span>
+                        <div className="text-slate-400">Positions</div>
+                        <div className="font-mono font-medium text-slate-700 tabular-nums">
+                          {row.open_positions} open
                         </div>
-                        <p className="text-[11px] text-slate-500 truncate max-w-[200px]">
-                          {row.subtitle}
-                        </p>
+                      </div>
+                      <div>
+                        <div className="text-slate-400">Win Rate</div>
+                        <div className="font-mono font-medium text-slate-700 tabular-nums">
+                          {row.win_rate_pct > 0 ? `${row.win_rate_pct}%` : '—'}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-slate-400">Trades</div>
+                        <div className="font-mono font-medium text-slate-700 tabular-nums">
+                          {row.total_orders}
+                        </div>
                       </div>
                     </div>
                   </div>
-
-                  <div className="mt-3.5 flex items-baseline justify-between">
-                    <div>
-                      <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                        Total Equity
-                      </div>
-                      <div className="text-xl font-semibold tracking-tight text-slate-900">
-                        <AnimatedNumber market={market} value={row.total_equity} />
-                      </div>
-                      {isUS && (
-                        <div className="text-[10px] font-mono text-slate-400 tabular-nums">
-                          {formatUsdInr(row.total_equity, usdInrRate)}
-                        </div>
-                      )}
-                    </div>
-                    <div
-                      className={`text-right text-xs font-semibold tabular-nums ${
-                        isPositive ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
-                    >
-                      <div>{formatCurrency(row.total_return, { market, signed: true })}</div>
-                      <div className="font-mono text-[11px]">
-                        ({formatPercent(row.total_return_pct)})
-                      </div>
-                      {isUS && (
-                        <div className="font-mono text-[10px] font-normal opacity-80">
-                          {formatUsdInr(row.total_return, usdInrRate, { signed: true })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-900/[0.06] pt-2.5 text-[11px]">
-                    <div>
-                      <div className="text-slate-400">Cash</div>
-                      <div className="font-mono font-medium text-slate-700 tabular-nums">
-                        {formatCurrency(row.cash_balance, { market, decimals: 0 })}
-                      </div>
-                      {isUS && (
-                        <div className="font-mono text-[10px] text-slate-400 tabular-nums">
-                          {formatUsdInr(row.cash_balance, usdInrRate)}
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-slate-400">Positions</div>
-                      <div className="font-mono font-medium text-slate-700 tabular-nums">
-                        {row.open_positions} open
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-slate-400">Trades</div>
-                      <div className="font-mono font-medium text-slate-700 tabular-nums">
-                        {row.total_orders}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </VelocityTiltCard>
-            </ScrollReveal>
-          );
-        })}
+                </VelocityTiltCard>
+              </ScrollReveal>
+            );
+          })}
       </section>
 
-      {/* 2. Arena Controls + 3-Way Equity Curve */}
+      {/* 2. Arena Controls + 2-Bot Equity Curve */}
       <ScrollReveal index={1}>
         <section className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-12">
           <SpotlightCard className="lg:col-span-8">
@@ -392,17 +404,13 @@ export default function ArenaView({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-900/[0.07]">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">
-                    3-Way Simulation Performance ({marketTag})
+                    AI Agent vs. Python Quant ({marketTag})
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Human vs. AI Research Agent vs. Python Quant
+                    Autonomous bot battle on the live {marketTag} feed
                   </p>
                 </div>
                 <div className="flex items-center gap-3 text-[11px] font-medium">
-                  <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                    <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                    You
-                  </span>
                   <span className="inline-flex items-center gap-1.5 text-indigo-700">
                     <span className="h-2 w-2 rounded-full bg-indigo-600" />
                     AI Agent

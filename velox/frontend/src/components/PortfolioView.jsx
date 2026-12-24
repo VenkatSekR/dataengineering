@@ -400,10 +400,10 @@ export default function PortfolioView({
                 <MagneticButton
                   type="button"
                   onClick={onOpenReset}
-                  className="glass-pill flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-rose-600"
+                  className="rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/15 spring-transition"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset Simulation</span>
+                  <span>Reset My Account</span>
                 </MagneticButton>
               </div>
 

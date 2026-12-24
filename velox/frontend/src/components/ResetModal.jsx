@@ -21,25 +21,27 @@ export default function ResetModal({
   market = 'IN',
   usdInrRate = DEFAULT_USD_INR,
   initialScope = 'all',
+  lockedScope = null,
   onClose,
   onConfirm,
 }) {
   const presets = market === 'US' ? US_BALANCE_PRESETS : IN_BALANCE_PRESETS;
   const [balance, setBalance] = useState('100000');
-  const [scope, setScope] = useState(initialScope);
+  const [scope, setScope] = useState(lockedScope || initialScope);
   const [submitting, setSubmitting] = useState(false);
   const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
     if (open) {
       setExiting(false);
-      setScope(initialScope);
+      setScope(lockedScope || initialScope);
       setBalance('100000');
     }
-  }, [open, initialScope, market]);
+  }, [open, initialScope, lockedScope, market]);
 
   if (!open && !exiting) return null;
 
+  const effectiveScope = lockedScope || scope;
   const parsedBalance = Number(balance);
   const valid = Number.isFinite(parsedBalance) && parsedBalance >= 1;
 
@@ -56,12 +58,26 @@ export default function ResetModal({
     if (!valid || submitting) return;
     setSubmitting(true);
     try {
-      await onConfirm(parsedBalance, scope);
+      await onConfirm(parsedBalance, effectiveScope);
       handleClose();
     } finally {
       setSubmitting(false);
     }
   };
+
+  const modalTitle =
+    lockedScope === 'human'
+      ? `Reset My ${market === 'US' ? 'US' : 'NSE'} Portfolio`
+      : lockedScope === 'bots'
+        ? `Reset ${market === 'US' ? 'US' : 'NSE'} AI & Python Bots`
+        : `Reset ${market === 'US' ? 'US' : 'India NSE'} Simulation`;
+
+  const modalSubtitle =
+    lockedScope === 'human'
+      ? 'Resets only your personal holdings, cash balance & trades (bots stay untouched).'
+      : lockedScope === 'bots'
+        ? 'Resets AI Agent & Python Quant bots only (your personal portfolio stays untouched).'
+        : 'Clears open positions and order history for selected accounts.';
 
   return (
     <div
@@ -87,10 +103,10 @@ export default function ResetModal({
             </div>
             <div>
               <h3 className="text-base font-semibold text-slate-900">
-                Reset {market === 'US' ? 'US' : 'India NSE'} Simulation
+                {modalTitle}
               </h3>
               <p className="text-xs text-slate-500">
-                Clears open positions and order history for selected accounts
+                {modalSubtitle}
               </p>
             </div>
           </div>
@@ -104,18 +120,20 @@ export default function ResetModal({
         </div>
 
         <div className="mt-4 space-y-3.5">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              What to Reset
-            </label>
-            <SquashSegmentedControl
-              size="sm"
-              className="w-full"
-              options={SCOPE_OPTIONS}
-              value={scope}
-              onChange={setScope}
-            />
-          </div>
+          {!lockedScope && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                What to Reset
+              </label>
+              <SquashSegmentedControl
+                size="sm"
+                className="w-full"
+                options={SCOPE_OPTIONS}
+                value={scope}
+                onChange={setScope}
+              />
+            </div>
+          )}
 
           <FloatingInput
             id="reset-balance"

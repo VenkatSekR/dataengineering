@@ -225,6 +225,7 @@ export default function App() {
   const [marketClock, setMarketClock] = useState(() => computeLocalClock(initialNav.market));
   const [resetOpen, setResetOpen] = useState(false);
   const [resetScope, setResetScope] = useState('all');
+  const [resetLockedScope, setResetLockedScope] = useState(null);
   const [smartApiOpen, setSmartApiOpen] = useState(false);
   const [smartApiStatus, setSmartApiStatus] = useState(null);
   const [toasts, setToasts] = useState([]);
@@ -981,6 +982,7 @@ export default function App() {
           onRefresh={handleManualRefresh}
           isRefreshing={isRefreshing}
           onOpenReset={() => {
+            setResetLockedScope(null);
             setResetScope('all');
             setResetOpen(true);
           }}
@@ -1004,6 +1006,7 @@ export default function App() {
             onToggleAutopilot={handleToggleAutopilot}
             onSquareOffIntraday={handleSquareOffIntraday}
             onResetBots={() => {
+              setResetLockedScope('bots');
               setResetScope('bots');
               setResetOpen(true);
             }}
@@ -1018,6 +1021,7 @@ export default function App() {
             onSelectStockInTerminal={handleSelectSymbol}
             onSquareOffIntraday={handleSquareOffIntraday}
             onOpenReset={() => {
+              setResetLockedScope('human');
               setResetScope('human');
               setResetOpen(true);
             }}
@@ -1076,7 +1080,11 @@ export default function App() {
         market={market}
         usdInrRate={usdInrRate}
         initialScope={resetScope}
-        onClose={() => setResetOpen(false)}
+        lockedScope={resetLockedScope}
+        onClose={() => {
+          setResetLockedScope(null);
+          setResetOpen(false);
+        }}
         onConfirm={handleResetAccount}
       />
 

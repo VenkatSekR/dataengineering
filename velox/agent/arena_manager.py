@@ -388,9 +388,6 @@ class ArenaManager:
         return self.get_arena_state()
 
     def get_arena_state(self) -> dict[str, Any]:
-        human_enriched = enrich_portfolio(
-            self.human_store.get_snapshot(), self._market, market=self.market
-        )
         ai_enriched = enrich_portfolio(
             self.ai_store.get_snapshot(), self._market, market=self.market
         )
@@ -399,13 +396,6 @@ class ArenaManager:
         )
 
         competitors = [
-            {
-                "id": "human",
-                "name": "You (Human)",
-                "subtitle": "Manual Terminal Decisions",
-                "color": "#059669",
-                "portfolio": human_enriched,
-            },
             {
                 "id": "ai",
                 "name": "Velox AI Agent",
@@ -416,7 +406,7 @@ class ArenaManager:
             {
                 "id": "python",
                 "name": "Python Quant",
-                "subtitle": "SMA 20/50 + RSI-14 + Momentum",
+                "subtitle": "EMA 20/50 + 200SMA + VWAP + RSI",
                 "color": "#D97706",
                 "portfolio": python_enriched,
             },
