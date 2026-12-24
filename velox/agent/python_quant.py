@@ -222,12 +222,13 @@ def run_python_quant_cycle(
         ):
             budget = min(deployable_cash, max_per_stock - current_value, total_equity * buy_alloc)
             qty = int(budget // price)
+            is_micro = (total_equity < 5000.0) if curr == "$" else (total_equity < 25000.0)
             if (
                 qty == 0
-                and total_equity < 5000
+                and is_micro
                 and not existing_pos
                 and price <= deployable_cash
-                and price <= total_equity * 0.30
+                and price <= total_equity * 0.35
             ):
                 qty = 1
             if qty >= 1:
@@ -275,7 +276,7 @@ def run_python_quant_cycle(
                 if daily_loss_halted
                 else (
                     f"[1 sh {curr}{price:.0f} > max position cap] "
-                    if sc >= min_buy_score and buys_this_cycle < max_buys_allowed and price > total_equity * 0.30
+                    if sc >= min_buy_score and buys_this_cycle < max_buys_allowed and price > total_equity * 0.35
                     else ""
                 )
             )

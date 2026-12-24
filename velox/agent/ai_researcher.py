@@ -170,6 +170,10 @@ def _build_gemini_prompt(
         else "NEUTRAL"
     )
     reserve_pct = int(cash_reserve_pct(market_regime) * 100)
+    is_micro = (total_equity < 5000.0) if is_us else (total_equity < 25000.0)
+    max_single_cap = total_equity * (0.35 if is_micro else MAX_POSITION_WEIGHT)
+    deployable_cash_est = max(0.0, cash_balance - total_equity * (reserve_pct / 100.0))
+    max_afford_px = round(min(deployable_cash_est, max_single_cap), 2)
     lessons_block = (
         f"Recent Self-Review Lessons (do NOT repeat past mistakes): {json.dumps(lessons[:6])}\n"
         if lessons
@@ -184,7 +188,8 @@ def _build_gemini_prompt(
 
     return (
         f"You are Velox AI, an institutional {mkt_label} portfolio manager running a disciplined simulation.\n"
-        f"Cash: {curr}{cash_balance:,.2f} | Equity: {curr}{total_equity:,.2f} | Day P&L: {daily_pnl_pct:+.2f}% | {session_note}\n"
+        f"Cash: {curr}{cash_balance:,.2f} | Equity: {curr}{total_equity:,.2f} | Day P&L: {daily_pnl_pct:+.2f}% | "
+        f"Max 1-Share Price Affordable: {curr}{max_afford_px:,.2f} | {session_note}\n"
         f"Market Regime: {regime_txt}\n"
         f"Current Open Positions (with live P&L): {json.dumps(held_summary)}\n"
         f"{lessons_block}"
@@ -195,8 +200,8 @@ def _build_gemini_prompt(
         "2. Trend + Momentum + VWAP + Volume + Liquidity: Prefer stocks with 20 EMA > 50 EMA and Price >= 200 SMA, "
         "RSI <= 70 (or oversold bounce < 35), high volume confirmation (volume_ratio >= 1.1), price >= VWAP intraday, "
         "liquid=true, and no HIGH_RISK negative news.\n"
-        "3. Position Sizing & 1:2 Risk-to-Reward: Never exceed 20% of equity per stock (target 12-18%). "
-        "Every entry targets ~+8.5% upside vs -4.0% fixed stop-loss.\n"
+        f"3. Position Sizing & Whole Shares: Only BUY stocks priced <= {curr}{max_afford_px:,.2f} so at least 1 whole share fits! "
+        "Target 12-18% sizing (20% max, 35% max for 1 whole share on small accounts). Fixed -4.0% SL vs +8.5% target (1:2+ R:R).\n"
         "4. Profit/Loss Honesty & Anti-Churn (Brokerage/STT/DP fees apply): Always verify `position_status` and `unrealized_pnl_pct`. "
         "NEVER say locking in gains if `position_status` is `IN_LOSS`. Do NOT sell positions held < 90m unless hitting stop-loss, "
         "and avoid micro-scalping < 1.5% gains.\n"
@@ -605,13 +610,13 @@ def run_ai_research_cycle(
                 remaining_cap = max(0.0, max_per_stock - current_val)
                 budget = min(deployable_cash, remaining_cap, total_equity * alloc_pct)
                 qty = int(budget // price)
-                # Micro-account fallback (e.g. $1,000): allow 1 minimum whole share if <=30% equity & affordable
+                is_micro = (total_equity < 5000.0) if is_us else (total_equity < 25000.0)
                 if (
                     qty == 0
-                    and total_equity < 5000
+                    and is_micro
                     and not existing_pos
                     and price <= deployable_cash
-                    and price <= total_equity * 0.30
+                    and price <= total_equity * 0.35
                 ):
                     qty = 1
                 if qty >= 1:
