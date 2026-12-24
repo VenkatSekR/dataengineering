@@ -305,9 +305,12 @@ export default function TradingChart({
 
   const isUS = market === 'US';
   const marketLabel = isUS ? 'US Equities (ET · IST)' : 'NSE India';
+  const isSmartApi = String(quote?.provider || '').startsWith('SMARTAPI');
   const feedLabel = marketClock?.market_open
     ? marketClock.market_status === 'OPEN'
-      ? 'Live Market Feed'
+      ? isSmartApi
+        ? 'Angel One SmartAPI Live'
+        : 'Live Market Feed'
       : `Extended / 23/5 Feed (${marketClock.market_status})`
     : `Closing Price${quote?.as_of_date ? ` (${quote.as_of_date})` : ''}`;
 

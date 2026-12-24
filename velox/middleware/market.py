@@ -280,10 +280,11 @@ def _safe_int(value: Any, default: int = 0) -> int:
 
 
 class MarketDataService:
-    """In-memory cached market data service supporting both India (NSE) and US (23/5) equities."""
+    """In-memory cached market data service supporting India (NSE / SmartAPI) and US (23/5) equities."""
 
-    def __init__(self) -> None:
+    def __init__(self, smartapi_client: Any = None) -> None:
         self._lock = threading.RLock()
+        self._smartapi = smartapi_client
         self._quote_cache: TTLCache[tuple[str, str], dict[str, Any]] = TTLCache(
             maxsize=512, ttl=CACHE_TTL_SECONDS
         )
@@ -302,6 +303,17 @@ class MarketDataService:
         self._stale_history: dict[tuple[str, str, str], dict[str, Any]] = {}
         self._resolved_symbols: dict[str, str] = {}
         self._executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="yf")
+
+    def set_smartapi_client(self, client: Any) -> None:
+        self._smartapi = client
+
+    def clear_in_cache(self) -> None:
+        with self._lock:
+            for cache in (self._quote_cache, self._live_quote_cache):
+                for k in [key for key in list(cache.keys()) if key[0] == "IN"]:
+                    cache.pop(k, None)
+            for k in [key for key in list(self._history_cache.keys()) if key[0] == "IN"]:
+                self._history_cache.pop(k, None)
 
     def _candidate_symbols(self, symbol: str) -> list[str]:
         if symbol in self._resolved_symbols:
@@ -447,6 +459,19 @@ class MarketDataService:
         cache = self._live_quote_cache if clock["market_open"] else self._quote_cache
         key = (mkt, symbol)
 
+        if mkt == "IN" and self._smartapi is not None and self._smartapi.is_active():
+            try:
+                smart_res = self._smartapi.get_quotes([symbol], clock)
+                if symbol in smart_res:
+                    data = smart_res[symbol]
+                    with self._lock:
+                        cache[key] = data
+                        self._quote_cache[key] = data
+                        self._stale_quotes[key] = data
+                    return data
+            except Exception as exc:
+                logger.debug("SmartAPI quote fallback for %s: %s", symbol, exc)
+
         if not force:
             with self._lock:
                 cached = cache.get(key)
@@ -477,7 +502,21 @@ class MarketDataService:
         results: dict[str, dict[str, Any]] = {}
         missing: list[str] = []
 
-        if not force:
+        if mkt == "IN" and self._smartapi is not None and self._smartapi.is_active():
+            try:
+                smart_res = self._smartapi.get_quotes(normalized, clock)
+                with self._lock:
+                    for sym, data in smart_res.items():
+                        key = (mkt, sym)
+                        cache[key] = data
+                        self._quote_cache[key] = data
+                        self._stale_quotes[key] = data
+                        results[sym] = data
+                missing = [s for s in normalized if s not in results]
+            except Exception as exc:
+                logger.debug("SmartAPI batch fallback: %s", exc)
+                missing = list(normalized)
+        elif not force:
             with self._lock:
                 for sym in normalized:
                     key = (mkt, sym)
@@ -599,6 +638,17 @@ class MarketDataService:
             if cached is not None:
                 return {**cached, "cached": True}
 
+        if mkt == "IN" and self._smartapi is not None and self._smartapi.is_active():
+            try:
+                smart_hist = self._smartapi.get_history(symbol, tf)
+                if smart_hist is not None and smart_hist.get("candles"):
+                    with self._lock:
+                        self._history_cache[cache_key] = smart_hist
+                        self._stale_history[cache_key] = smart_hist
+                    return smart_hist
+            except Exception as exc:
+                logger.debug("SmartAPI history fallback for %s: %s", symbol, exc)
+
         future = self._executor.submit(self._fetch_history_sync, symbol, tf, mkt)
         try:
             data = future.result(timeout=YF_TIMEOUT_SECONDS)
@@ -678,6 +728,12 @@ class MarketDataService:
             if q in item["symbol"] or q in item["short"] or q in item["name"].upper():
                 matches.append(item)
                 seen.add(item["symbol"])
+
+        if mkt == "IN" and self._smartapi is not None and self._smartapi.is_active():
+            for item in self._smartapi.search_symbols(q):
+                if item["symbol"] not in seen:
+                    matches.append(item)
+                    seen.add(item["symbol"])
 
         if len(q) >= 2 and len(matches) < 5:
             try:

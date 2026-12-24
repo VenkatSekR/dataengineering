@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Lock,
   PieChart,
+  PlugZap,
   RefreshCw,
   RotateCcw,
   Search,
@@ -106,6 +107,8 @@ export default function TopNavbar({
   onRefresh,
   isRefreshing,
   onOpenReset,
+  onOpenSmartApi,
+  smartApiStatus,
   onLock,
   marketClock,
   lastSyncedAt,
@@ -329,6 +332,16 @@ export default function TopNavbar({
 
               {/* Mobile quick actions */}
               <div className="flex items-center gap-1.5 sm:hidden">
+                <button
+                  type="button"
+                  onClick={onOpenSmartApi}
+                  aria-label="Angel One SmartAPI"
+                  className={`glass-pill flex h-10 w-10 items-center justify-center rounded-xl ${
+                    smartApiStatus?.connected ? 'text-emerald-600' : 'text-slate-700'
+                  }`}
+                >
+                  <PlugZap className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={onRefresh}
@@ -611,8 +624,11 @@ export default function TopNavbar({
               onClick={() => (accountMenuOpen ? closeAccountMenu() : setAccountMenuOpen(true))}
               className="glass-pill flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800"
             >
-              <Shield className="h-3.5 w-3.5 text-emerald-600" />
+              <Shield className={`h-3.5 w-3.5 ${smartApiStatus?.connected ? 'text-emerald-600' : 'text-slate-500'}`} />
               <span>Account</span>
+              {smartApiStatus?.connected && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="Angel One SmartAPI Connected" />
+              )}
               <ChevronDown
                 className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${
                   accountMenuOpen && !accountExiting ? 'rotate-180' : ''
@@ -622,7 +638,7 @@ export default function TopNavbar({
 
             {accountMenuOpen && (
               <div
-                className={`glass-panel origin-top-right absolute right-0 top-[calc(100%+8px)] z-50 w-52 rounded-2xl p-1.5 ${
+                className={`glass-panel origin-top-right absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-2xl p-1.5 ${
                   accountExiting ? 'animate-menu-exit' : 'animate-menu-pop'
                 }`}
               >
@@ -630,10 +646,29 @@ export default function TopNavbar({
                   type="button"
                   onClick={() => {
                     closeAccountMenu();
+                    onOpenSmartApi();
+                  }}
+                  className="stagger-row flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-900/[0.06] spring-transition"
+                  style={{ '--row-i': 0 }}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <PlugZap className={`h-3.5 w-3.5 ${smartApiStatus?.connected ? 'text-emerald-600' : 'text-sky-600'}`} />
+                    <span>Angel One SmartAPI</span>
+                  </span>
+                  {smartApiStatus?.connected && (
+                    <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
+                      LIVE
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAccountMenu();
                     onOpenReset();
                   }}
                   className="stagger-row flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-rose-600 hover:bg-rose-500/10 spring-transition"
-                  style={{ '--row-i': 0 }}
+                  style={{ '--row-i': 1 }}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Reset Simulation</span>
@@ -645,7 +680,7 @@ export default function TopNavbar({
                     onLock();
                   }}
                   className="stagger-row flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-900/[0.06] spring-transition"
-                  style={{ '--row-i': 1 }}
+                  style={{ '--row-i': 2 }}
                 >
                   <Lock className="h-3.5 w-3.5 text-slate-500" />
                   <span>Lock Terminal</span>

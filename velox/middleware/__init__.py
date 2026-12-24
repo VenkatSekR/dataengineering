@@ -1,3 +1,4 @@
+from .angel_smartapi import AngelSmartAPIClient
 from .market import (
     PRESET_STOCKS,
     US_PRESET_STOCKS,
@@ -12,6 +13,7 @@ from .market import (
 from .api_bridge import configure_middleware, enrich_portfolio
 
 __all__ = [
+    "AngelSmartAPIClient",
     "PRESET_STOCKS",
     "US_PRESET_STOCKS",
     "MarketDataService",

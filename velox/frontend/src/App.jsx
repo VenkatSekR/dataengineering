@@ -5,6 +5,7 @@ import HoldingsTabs from './components/HoldingsTabs';
 import LockScreen from './components/LockScreen';
 import PortfolioView from './components/PortfolioView';
 import ResetModal from './components/ResetModal';
+import SmartApiModal from './components/SmartApiModal';
 import TopNavbar from './components/TopNavbar';
 import TradePanel from './components/TradePanel';
 import TradingChart from './components/TradingChart';
@@ -223,6 +224,8 @@ export default function App() {
   const [marketClock, setMarketClock] = useState(() => computeLocalClock(initialNav.market));
   const [resetOpen, setResetOpen] = useState(false);
   const [resetScope, setResetScope] = useState('all');
+  const [smartApiOpen, setSmartApiOpen] = useState(false);
+  const [smartApiStatus, setSmartApiStatus] = useState(null);
   const [toasts, setToasts] = useState([]);
 
   const marketRef = useRef(market);
@@ -344,6 +347,16 @@ export default function App() {
       historyCacheRef.current.get(`${normalized}::${targetSymbol}::${timeframeRef.current}`) || []
     );
   }, []);
+
+  const fetchSmartApiStatus = useCallback(async () => {
+    if (!authenticated) return;
+    try {
+      const res = await fetch('/api/smartapi/status', { credentials: 'same-origin' });
+      if (res.ok) setSmartApiStatus(await res.json());
+    } catch {
+      // silent
+    }
+  }, [authenticated]);
 
   const fetchArena = useCallback(async () => {
     if (!authenticated) return;
@@ -493,9 +506,10 @@ export default function App() {
 
   useEffect(() => {
     if (!authenticated) return;
+    fetchSmartApiStatus();
     fetchPresetsAndPortfolio();
     if (activePage === 'arena') fetchArena();
-  }, [authenticated, market, activePage, fetchPresetsAndPortfolio, fetchArena]);
+  }, [authenticated, market, activePage, fetchSmartApiStatus, fetchPresetsAndPortfolio, fetchArena]);
 
   // High-frequency live quote ticks (2.5s) when active market is open
   useEffect(() => {
@@ -765,6 +779,67 @@ export default function App() {
     [pushToast]
   );
 
+  const handleConnectSmartApi = useCallback(
+    async (payload) => {
+      try {
+        const res = await fetch('/api/smartapi/connect', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) {
+          setAuthenticated(false);
+          return { ok: false, error: 'Session expired.' };
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: data.detail || 'SmartAPI connection failed.' };
+        }
+        setSmartApiStatus(data);
+        quoteCacheRef.current.clear();
+        historyCacheRef.current.clear();
+        handleManualRefresh();
+        pushToast(
+          'success',
+          'Angel One SmartAPI Live',
+          `Streaming ${data.subscribed_count || 0} NSE symbols via SmartWebSocketV2`
+        );
+        return { ok: true, data };
+      } catch {
+        return { ok: false, error: 'Network error connecting SmartAPI.' };
+      }
+    },
+    [handleManualRefresh, pushToast]
+  );
+
+  const handleDisconnectSmartApi = useCallback(
+    async (clearCredentials = false) => {
+      try {
+        const res = await fetch('/api/smartapi/disconnect', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clear_credentials: clearCredentials }),
+        });
+        if (res.ok) {
+          setSmartApiStatus(await res.json());
+          quoteCacheRef.current.clear();
+          historyCacheRef.current.clear();
+          handleManualRefresh();
+          pushToast(
+            'success',
+            clearCredentials ? 'SmartAPI Keys Cleared' : 'SmartAPI Feed Paused',
+            'NSE quotes switched cleanly back to Yahoo Finance.'
+          );
+        }
+      } catch {
+        pushToast('error', 'Error', 'Failed to disconnect SmartAPI.');
+      }
+    },
+    [handleManualRefresh, pushToast]
+  );
+
   const handleResetAccount = useCallback(
     async (startingBalance, scope = 'all') => {
       const mkt = marketRef.current;
@@ -858,6 +933,11 @@ export default function App() {
             setResetScope('all');
             setResetOpen(true);
           }}
+          onOpenSmartApi={() => {
+            fetchSmartApiStatus();
+            setSmartApiOpen(true);
+          }}
+          smartApiStatus={smartApiStatus}
           onLock={handleLock}
           marketClock={marketClock}
           lastSyncedAt={lastSyncedAt}
@@ -941,6 +1021,14 @@ export default function App() {
         initialScope={resetScope}
         onClose={() => setResetOpen(false)}
         onConfirm={handleResetAccount}
+      />
+
+      <SmartApiModal
+        open={smartApiOpen}
+        status={smartApiStatus}
+        onClose={() => setSmartApiOpen(false)}
+        onConnect={handleConnectSmartApi}
+        onDisconnect={handleDisconnectSmartApi}
       />
 
       {/* Arc-Moving Toast Stack */}

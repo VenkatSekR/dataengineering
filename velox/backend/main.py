@@ -22,6 +22,7 @@ from backend.portfolio import DEFAULT_STARTING_BALANCE, PortfolioStore  # noqa: 
 from middleware import (  # noqa: E402
     PRESET_STOCKS,
     US_PRESET_STOCKS,
+    AngelSmartAPIClient,
     MarketDataService,
     configure_middleware,
     enrich_portfolio,
@@ -33,7 +34,8 @@ from middleware import (  # noqa: E402
 logger = logging.getLogger("velox")
 
 auth_manager = AuthManager()
-market_service = MarketDataService()
+smartapi_client = AngelSmartAPIClient()
+market_service = MarketDataService(smartapi_client=smartapi_client)
 portfolio_store = PortfolioStore()
 portfolio_us_store = PortfolioStore(
     VELOX_ROOT / "backend" / "portfolio_us.json", currency_symbol="$"
@@ -55,6 +57,11 @@ async def lifespan(_: FastAPI):
     if pin_hint:
         logger.warning("Velox PIN initialized in backend/auth_config.json: %s", pin_hint)
     threading.Thread(target=market_service.warm_presets, daemon=True).start()
+    threading.Thread(
+        target=smartapi_client.auto_connect_if_enabled,
+        args=([p["symbol"] for p in PRESET_STOCKS],),
+        daemon=True,
+    ).start()
     arena_manager.start_autopilot_scheduler()
     arena_us_manager.start_autopilot_scheduler()
     yield
@@ -275,6 +282,46 @@ class ArenaResetRequest(BaseModel):
 class ArenaConfigRequest(BaseModel):
     gemini_api_key: str | None = Field(default=None, max_length=256)
     watchlist: list[str] | None = None
+
+
+class SmartApiConnectRequest(BaseModel):
+    api_key: str | None = Field(default=None, max_length=128)
+    client_id: str | None = Field(default=None, max_length=64)
+    mpin: str | None = Field(default=None, max_length=32)
+    totp_secret: str | None = Field(default=None, max_length=128)
+
+
+class SmartApiDisconnectRequest(BaseModel):
+    clear_credentials: bool = False
+
+
+@app.get("/api/smartapi/status")
+def smartapi_status():
+    return smartapi_client.get_status()
+
+
+@app.post("/api/smartapi/connect")
+def smartapi_connect(payload: SmartApiConnectRequest):
+    try:
+        status = smartapi_client.connect(
+            api_key=payload.api_key,
+            client_id=payload.client_id,
+            mpin=payload.mpin,
+            totp_secret=payload.totp_secret,
+            preset_symbols=[p["symbol"] for p in PRESET_STOCKS],
+        )
+        market_service.clear_in_cache()
+        return status
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/smartapi/disconnect")
+def smartapi_disconnect(payload: SmartApiDisconnectRequest | None = None):
+    clear = bool(payload.clear_credentials) if payload else False
+    status = smartapi_client.disconnect(clear_credentials=clear)
+    market_service.clear_in_cache()
+    return status
 
 
 @app.post("/api/portfolio/reset")
