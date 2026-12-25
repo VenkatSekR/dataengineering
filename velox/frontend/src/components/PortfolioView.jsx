@@ -25,6 +25,7 @@ import {
   formatPercent,
   formatTimestampDual,
   formatUsdInr,
+  sanitizeSeriesData,
   shortTicker,
 } from '../utils/formatters';
 
@@ -183,9 +184,14 @@ export default function PortfolioView({
       bottomColor: returnPositive ? 'rgba(5, 150, 105, 0.0)' : 'rgba(225, 29, 72, 0.0)',
     });
 
-    if (equityCurve.length > 0) {
-      series.setData(equityCurve);
-      chart.timeScale().fitContent();
+    const cleanCurve = sanitizeSeriesData(equityCurve);
+    try {
+      series.setData(cleanCurve);
+      if (cleanCurve.length > 0) {
+        chart.timeScale().fitContent();
+      }
+    } catch {
+      // ignore transient chart error
     }
 
     if (baselineRef.current) {

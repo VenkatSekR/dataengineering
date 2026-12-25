@@ -38,27 +38,24 @@ from .risk_rules import (
 
 logger = logging.getLogger("velox.agent.ai")
 
-# Weighted rotation spreads traffic across 500-RPD Flash-Lite models and 20-RPD Flash models
+# Weighted rotation spreads traffic across working 500-RPD Flash-Lite models and healthy Flash models
 GEMINI_MODELS = (
     "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
     "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
     "gemini-3.1-flash-lite",
-    "gemini-3.5-flash-lite",
-    "gemini-3.7-flash",
-    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
     "gemini-3.5-flash-lite",
     "gemini-3.6-flash",
-    "gemini-3.5-flash",
     "gemini-3-flash-preview",
-    "gemini-2.5-flash-lite",
-    "gemini-flash-lite-latest",
+    "gemini-2.5-flash",
 )
 MIN_PROFIT_EXIT_PCT = 1.5  # Avoid micro-scalps after brokerage/STT/DP friction
 
 _ROUTER_LOCK = threading.Lock()
 _ROUTER_INDEX = 0
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+_DEAD_MODELS: set[str] = set()
 
 
 def _seconds_until_pt_midnight() -> float:
@@ -70,7 +67,7 @@ def _seconds_until_pt_midnight() -> float:
 
 
 def _ordered_candidate_models() -> list[str]:
-    """Return healthy models starting from round-robin cursor, excluding cooled-down models."""
+    """Return healthy models starting from round-robin cursor, never retrying 400/404 dead models."""
     now = time.time()
     with _ROUTER_LOCK:
         global _ROUTER_INDEX
@@ -81,28 +78,37 @@ def _ordered_candidate_models() -> list[str]:
         healthy: list[str] = []
         cooled: list[str] = []
         for m in rotated:
-            if m in seen:
+            if m in seen or m in _DEAD_MODELS:
                 continue
             seen.add(m)
             if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) > now:
                 cooled.append(m)
             else:
                 healthy.append(m)
-        return healthy if healthy else cooled
+        if healthy:
+            return healthy
+        if cooled:
+            return cooled
+        return list(dict.fromkeys(GEMINI_MODELS))
 
 
-def _mark_model_cooldown(model: str, status_code: int, body_text: str = "") -> None:
+def _mark_model_cooldown(model: str, status_code: int | None, body_text: str = "") -> None:
     low = body_text.lower()
-    if status_code in (400, 404):
-        secs = 86400.0
-    elif status_code == 429:
-        if any(k in low for k in ("perday", "per_day", "requestsperday", "daily")):
-            secs = _seconds_until_pt_midnight()
-        else:
-            secs = 75.0
-    else:
-        secs = 120.0
     with _ROUTER_LOCK:
+        if status_code in (400, 404):
+            _DEAD_MODELS.add(model)
+            _MODEL_COOLDOWN_UNTIL[model] = time.time() + 86400.0
+            return
+        if status_code == 429:
+            secs = (
+                _seconds_until_pt_midnight()
+                if any(k in low for k in ("perday", "per_day", "requestsperday", "daily"))
+                else 75.0
+            )
+        elif status_code in (500, 502, 503, 504):
+            secs = 180.0
+        else:
+            secs = 120.0
         _MODEL_COOLDOWN_UNTIL[model] = time.time() + secs
 
 
@@ -294,12 +300,11 @@ def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
             resp.raise_for_status()
             data = resp.json()
             usage = data.get("usageMetadata") or {}
-            text = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "{}")
-            )
+            candidates = data.get("candidates") or []
+            parts = ((candidates[0] if candidates else {}).get("content") or {}).get("parts") or []
+            text = (parts[0] if parts else {}).get("text")
+            if not text:
+                raise ValueError(f"{model} returned empty candidate payload.")
             parsed = json.loads(text)
             decisions = parsed.get("decisions", [])
             if not isinstance(decisions, list):
@@ -316,9 +321,12 @@ def _call_gemini(prompt: str, api_key: str) -> tuple[list[dict[str, Any]], str]:
             return decisions, model
         except Exception as exc:
             lat_ms = (time.perf_counter() - t0) * 1000.0
+            err_status = getattr(getattr(exc, "response", None), "status_code", None)
+            _mark_model_cooldown(model, err_status, str(exc))
             telemetry_store.record_gemini_call(
                 model=model,
                 success=False,
+                status_code=err_status,
                 latency_ms=lat_ms,
                 error=str(exc),
             )
@@ -481,7 +489,7 @@ def run_ai_research_cycle(
     max_per_stock = total_equity * MAX_POSITION_WEIGHT
     reserve_pct = cash_reserve_pct(market_regime)
     min_cash_reserve = total_equity * reserve_pct
-    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity)
+    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity, market=market)
     daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
     recent_sell_mins = recent_sell_cooldown_map(orders_history)
     regime_name = str((market_regime or {}).get("regime") or "NEUTRAL").upper()
@@ -662,7 +670,7 @@ def run_ai_research_cycle(
                     qty = planned_qty
                     charges = float(order.get("charges") or 0.0)
                     executed = True
-                    realized = float(order.get("realized_pnl") or est_realized)
+                    realized = float(order["realized_pnl"]) if order.get("realized_pnl") is not None else est_realized
                     outcome_tag = "PROFIT" if realized >= 0 else "LOSS"
                     lesson = build_trade_lesson(sym, curr, realized, pnl_pct, held_mins, item)
                     thesis = (

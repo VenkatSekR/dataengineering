@@ -59,11 +59,15 @@ function readInitialNavState() {
   let symbol = 'RELIANCE.NS';
   let tf = '1M';
 
+  let savedMarket = null;
   try {
     const rawSaved = localStorage.getItem(NAV_STORAGE_KEY);
     if (rawSaved) {
       const parsed = JSON.parse(rawSaved);
-      if (VALID_MARKETS.has(parsed.market)) market = parsed.market;
+      if (VALID_MARKETS.has(parsed.market)) {
+        market = parsed.market;
+        savedMarket = parsed.market;
+      }
       if (VALID_PAGES.has(parsed.page)) page = parsed.page;
       if (typeof parsed.symbol === 'string' && parsed.symbol.trim()) {
         symbol = parsed.symbol.trim().toUpperCase();
@@ -81,18 +85,27 @@ function readInitialNavState() {
     if (hash) {
       const [pathPart, queryPart] = hash.split('?');
       const segments = pathPart.split('/').filter(Boolean);
+      let hashMarket = null;
       if (segments.length >= 2 && VALID_MARKETS.has(segments[0].toUpperCase())) {
-        market = segments[0].toUpperCase();
+        hashMarket = segments[0].toUpperCase();
+        market = hashMarket;
         if (VALID_PAGES.has(segments[1])) page = segments[1];
       } else if (segments.length === 1 && VALID_PAGES.has(segments[0])) {
         page = segments[0];
       }
+      let hasExplicitSymbol = false;
       if (queryPart) {
         const params = new URLSearchParams(queryPart);
         const s = params.get('symbol');
         const t = params.get('tf');
-        if (s && s.trim()) symbol = s.trim().toUpperCase();
+        if (s && s.trim()) {
+          symbol = s.trim().toUpperCase();
+          hasExplicitSymbol = true;
+        }
         if (t && VALID_TFS.has(t.toUpperCase())) tf = t.toUpperCase();
+      }
+      if (!hasExplicitSymbol && hashMarket && savedMarket && hashMarket !== savedMarket) {
+        symbol = hashMarket === 'US' ? 'AAPL' : 'RELIANCE.NS';
       }
     }
   } catch {
@@ -290,10 +303,20 @@ export default function App() {
   useEffect(() => {
     const onHashChange = () => {
       const next = readInitialNavState();
+      const marketChanged = next.market !== marketRef.current;
       setMarket(next.market);
       setActivePage(next.page);
       setActiveSymbol(next.symbol);
       setTimeframe(next.tf);
+      if (marketChanged) {
+        setPresets(next.market === 'US' ? DEFAULT_US_PRESETS : DEFAULT_IN_PRESETS);
+        setPortfolio(emptyPortfolio(next.market));
+        setArena(null);
+        setActiveQuote(quoteCacheRef.current.get(`${next.market}::${next.symbol}`) || null);
+        setActiveCandles(
+          historyCacheRef.current.get(`${next.market}::${next.symbol}::${next.tf}`) || []
+        );
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -362,17 +385,23 @@ export default function App() {
     }
   }, [authenticated]);
 
+  const arenaReqRef = useRef(0);
+  const portfolioReqRef = useRef(0);
+  const symbolReqRef = useRef(0);
+
   const fetchArena = useCallback(async () => {
     if (!authenticated) return;
     const mkt = marketRef.current;
+    const reqId = ++arenaReqRef.current;
     try {
       const res = await fetch(`/api/arena?market=${mkt}`, { credentials: 'same-origin' });
       if (res.status === 401) {
         setAuthenticated(false);
         return;
       }
-      if (res.ok && mkt === marketRef.current) {
+      if (res.ok && reqId === arenaReqRef.current && mkt === marketRef.current) {
         const data = await res.json();
+        if (reqId !== arenaReqRef.current || mkt !== marketRef.current) return;
         if (Number(data?.usd_inr_rate) > 0) setUsdInrRate(Number(data.usd_inr_rate));
         setArena(data);
       }
@@ -413,6 +442,7 @@ export default function App() {
   const fetchPresetsAndPortfolio = useCallback(async () => {
     if (!authenticated) return;
     const mkt = marketRef.current;
+    const reqId = ++portfolioReqRef.current;
     try {
       const [presetsRes, portfolioRes] = await Promise.all([
         fetch(`/api/presets?market=${mkt}`, { credentials: 'same-origin' }),
@@ -422,9 +452,10 @@ export default function App() {
         setAuthenticated(false);
         return;
       }
-      if (mkt !== marketRef.current) return;
+      if (reqId !== portfolioReqRef.current || mkt !== marketRef.current) return;
       if (presetsRes.ok) {
         const data = await presetsRes.json();
+        if (reqId !== portfolioReqRef.current || mkt !== marketRef.current) return;
         if (Number(data?.usd_inr_rate) > 0) setUsdInrRate(Number(data.usd_inr_rate));
         if (Array.isArray(data.presets) && data.presets.length > 0) {
           setPresets(data.presets);
@@ -432,6 +463,7 @@ export default function App() {
       }
       if (portfolioRes.ok) {
         const pData = await portfolioRes.json();
+        if (reqId !== portfolioReqRef.current || mkt !== marketRef.current) return;
         if (Number(pData?.usd_inr_rate) > 0) setUsdInrRate(Number(pData.usd_inr_rate));
         setPortfolio(pData);
       }
@@ -444,6 +476,7 @@ export default function App() {
   const fetchSymbolData = useCallback(
     async (mkt, symbol, tf, { silent = false } = {}) => {
       if (!authenticated) return;
+      const reqId = ++symbolReqRef.current;
       const quoteKey = `${mkt}::${symbol}`;
       const historyKey = `${mkt}::${symbol}::${tf}`;
 
@@ -471,10 +504,10 @@ export default function App() {
         if (qRes.ok) {
           const qData = await qRes.json();
           quoteCacheRef.current.set(quoteKey, qData);
-          if (mkt === marketRef.current && symbol === activeSymbolRef.current) {
+          if (reqId === symbolReqRef.current && mkt === marketRef.current && symbol === activeSymbolRef.current) {
             setActiveQuote(qData);
           }
-        } else if (!cachedQuote) {
+        } else if (!cachedQuote && reqId === symbolReqRef.current) {
           const err = await qRes.json().catch(() => ({}));
           pushToast(
             'error',
@@ -488,6 +521,7 @@ export default function App() {
           const candles = hData.candles || [];
           historyCacheRef.current.set(historyKey, candles);
           if (
+            reqId === symbolReqRef.current &&
             mkt === marketRef.current &&
             symbol === activeSymbolRef.current &&
             tf === timeframeRef.current
@@ -495,11 +529,11 @@ export default function App() {
             setActiveCandles(candles);
           }
         }
-        markSynced();
+        if (reqId === symbolReqRef.current) markSynced();
       } catch {
         // preserve cached view
       } finally {
-        if (!silent) setIsRefreshing(false);
+        if (!silent && reqId === symbolReqRef.current) setIsRefreshing(false);
       }
     },
     [authenticated, markSynced, pushToast]
@@ -673,18 +707,24 @@ export default function App() {
 
         const nextInvested = optimisticPositions.reduce((s, p) => s + p.cost_basis, 0);
         const nextMarket = optimisticPositions.reduce((s, p) => s + p.market_value, 0);
-        const nextPnl = nextMarket - nextInvested;
+        const intraMargin = Number(portfolio.intraday_margin_used || 0);
+        const intraPnl = Number(portfolio.intraday_unrealized_pnl || 0);
+        const nextPnl = nextMarket - nextInvested + intraPnl;
+        const deployed = nextInvested + intraMargin;
 
-        setPortfolio({
-          ...portfolio,
-          cash_balance: nextCash,
-          invested_value: Math.round(nextInvested * 100) / 100,
-          market_value: Math.round(nextMarket * 100) / 100,
-          unrealized_pnl: Math.round(nextPnl * 100) / 100,
-          unrealized_pnl_pct:
-            nextInvested > 0 ? Math.round((nextPnl / nextInvested) * 10000) / 100 : 0,
-          positions: optimisticPositions,
-        });
+        if (mkt === marketRef.current) {
+          setPortfolio({
+            ...portfolio,
+            cash_balance: nextCash,
+            invested_value: Math.round(nextInvested * 100) / 100,
+            market_value: Math.round(nextMarket * 100) / 100,
+            total_equity: Math.round((nextCash + nextMarket + intraMargin + intraPnl) * 100) / 100,
+            unrealized_pnl: Math.round(nextPnl * 100) / 100,
+            unrealized_pnl_pct:
+              deployed > 0 ? Math.round((nextPnl / deployed) * 10000) / 100 : 0,
+            positions: optimisticPositions,
+          });
+        }
       }
 
       try {
@@ -695,18 +735,18 @@ export default function App() {
           body: JSON.stringify({ ticker, side, quantity, product }),
         });
         if (res.status === 401) {
-          setPortfolio(prevPortfolio);
+          if (mkt === marketRef.current) setPortfolio(prevPortfolio);
           setAuthenticated(false);
           return false;
         }
         const data = await res.json();
         if (!res.ok) {
-          setPortfolio(prevPortfolio);
+          if (mkt === marketRef.current) setPortfolio(prevPortfolio);
           pushToast('error', 'Order Rejected', data.detail || 'Trade validation failed.');
           return false;
         }
         if (Number(data?.usd_inr_rate) > 0) setUsdInrRate(Number(data.usd_inr_rate));
-        setPortfolio(data.portfolio);
+        if (mkt === marketRef.current) setPortfolio(data.portfolio);
         if (data.quote) {
           quoteCacheRef.current.set(`${mkt}::${ticker}`, data.quote);
           if (mkt === marketRef.current && ticker === activeSymbolRef.current) {
@@ -726,12 +766,12 @@ export default function App() {
         );
         return true;
       } catch {
-        setPortfolio(prevPortfolio);
+        if (mkt === marketRef.current) setPortfolio(prevPortfolio);
         pushToast('error', 'Network Error', 'Could not reach Velox backend.');
         return false;
       }
     },
-    [activeQuote, portfolio, pushToast]
+    [activeQuote, portfolio, pushToast, usdInrRate]
   );
 
   const handleRunArenaCycle = useCallback(
@@ -977,8 +1017,12 @@ export default function App() {
         }
         if (mkt === marketRef.current) {
           setArena(arenaData);
-          if (scope === 'all' && arenaData?.competitors?.human) {
-            setPortfolio(arenaData.competitors.human);
+          if (scope === 'all') {
+            if (arenaData?.human_portfolio) {
+              setPortfolio(arenaData.human_portfolio);
+            } else if (arenaData?.competitors?.human) {
+              setPortfolio(arenaData.competitors.human);
+            }
           }
         }
         pushToast(

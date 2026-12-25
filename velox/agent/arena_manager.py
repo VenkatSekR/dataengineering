@@ -185,60 +185,62 @@ class ArenaManager:
         market_status: str | None = None,
     ) -> dict[str, Any]:
         """Square off open Intraday (MIS) positions across selected portfolios."""
-        stores: list[tuple[str, PortfolioStore]] = []
-        if target in ("human", "all"):
-            stores.append(("human", self.human_store))
-        if target in ("bots", "all"):
-            stores.extend([("ai", self.ai_store), ("python", self.python_store)])
+        with self._run_lock:
+            stores: list[tuple[str, PortfolioStore]] = []
+            if target in ("human", "all"):
+                stores.append(("human", self.human_store))
+            if target in ("bots", "all"):
+                stores.extend([("ai", self.ai_store), ("python", self.python_store)])
 
-        all_tickers: set[str] = set()
-        for _, st in stores:
-            all_tickers.update((st.get_snapshot().get("intraday_positions") or {}).keys())
+            all_tickers: set[str] = set()
+            for _, st in stores:
+                all_tickers.update((st.get_snapshot().get("intraday_positions") or {}).keys())
 
-        quotes = self._market.get_quotes(list(all_tickers), market=self.market) if all_tickers else {}
-        price_map = {sym: float(q["price"]) for sym, q in quotes.items() if q.get("price")}
-        clock = get_market_clock(self.market)
-        eff_status = market_status or str(clock.get("market_status") or "OPEN")
+            quotes = self._market.get_quotes(list(all_tickers), market=self.market) if all_tickers else {}
+            price_map = {sym: float(q["price"]) for sym, q in quotes.items() if q.get("price")}
+            clock = get_market_clock(self.market)
+            eff_status = market_status or str(clock.get("market_status") or "OPEN")
 
-        closed_orders: list[dict[str, Any]] = []
-        now_iso = _now_ist_iso()
-        new_logs: list[dict[str, Any]] = []
+            closed_orders: list[dict[str, Any]] = []
+            now_iso = _now_ist_iso()
+            new_logs: list[dict[str, Any]] = []
 
-        for comp_id, st in stores:
-            orders = st.square_off_intraday(
-                price_map=price_map,
-                price_source=price_source,
-                market_status=eff_status,
-                apply_charges=True,
-            )
-            closed_orders.extend(orders)
-            if comp_id in ("ai", "python"):
-                for ord_item in orders:
-                    new_logs.append(
-                        {
-                            "competitor": comp_id,
-                            "ticker": ord_item["ticker"],
-                            "action": ord_item["side"],
-                            "product": "INTRADAY",
-                            "quantity": ord_item["quantity"],
-                            "price": ord_item["price"],
-                            "charges": ord_item["charges"],
-                            "thesis": f"[{price_source}] Auto MIS square-off ({ord_item.get('realized_pnl'):+.2f} realized)",
-                            "executed": True,
-                            "engine": "MIS Risk Square-Off",
-                            "timestamp": now_iso,
-                        }
-                    )
+            for comp_id, st in stores:
+                orders = st.square_off_intraday(
+                    price_map=price_map,
+                    price_source=price_source,
+                    market_status=eff_status,
+                    apply_charges=True,
+                )
+                closed_orders.extend(orders)
+                if comp_id in ("ai", "python"):
+                    for ord_item in orders:
+                        rpnl = float(ord_item["realized_pnl"]) if ord_item.get("realized_pnl") is not None else 0.0
+                        new_logs.append(
+                            {
+                                "competitor": comp_id,
+                                "ticker": ord_item["ticker"],
+                                "action": ord_item["side"],
+                                "product": "INTRADAY",
+                                "quantity": ord_item["quantity"],
+                                "price": ord_item["price"],
+                                "charges": ord_item["charges"],
+                                "thesis": f"[{price_source}] Auto MIS square-off ({rpnl:+.2f} realized)",
+                                "executed": True,
+                                "engine": "MIS Risk Square-Off",
+                                "timestamp": now_iso,
+                            }
+                        )
 
-        if new_logs:
-            with self._lock:
-                self._logs = (new_logs + self._logs)[:120]
-                self._save_json(self._logs_path, self._logs)
+            if new_logs:
+                with self._lock:
+                    self._logs = (new_logs + self._logs)[:120]
+                    self._save_json(self._logs_path, self._logs)
 
-        return {
-            "closed_count": len(closed_orders),
-            "closed_orders": closed_orders,
-        }
+            return {
+                "closed_count": len(closed_orders),
+                "closed_orders": closed_orders,
+            }
 
     def _autopilot_loop(self) -> None:
         while not self._scheduler_stop.is_set():
@@ -298,84 +300,86 @@ class ArenaManager:
             new_logs: list[dict[str, Any]] = []
             new_lessons: list[str] = []
 
-            if target in ("all", "ai"):
-                try:
-                    ai_res = run_ai_research_cycle(
-                        self.ai_store,
-                        research_items,
-                        api_key=gemini_key,
-                        market=self.market,
-                        market_regime=regime,
-                        lessons=lessons,
-                        trading_style=trading_style,
-                    )
-                    with self._lock:
-                        self._config["last_ai_engine"] = ai_res["engine"]
-                    for dec in ai_res["decisions"]:
-                        new_logs.append({**dec, "engine": ai_res["engine"], "timestamp": now_iso})
-                        if dec.get("lesson"):
-                            new_lessons.append(str(dec["lesson"]))
-                    telemetry_store.record_bot_run(
-                        market=self.market,
-                        competitor="ai",
-                        trading_style=trading_style,
-                        success=True,
-                        orders_executed=len(ai_res.get("orders") or []),
-                    )
-                except Exception as exc:
-                    telemetry_store.record_bot_run(
-                        market=self.market,
-                        competitor="ai",
-                        trading_style=trading_style,
-                        success=False,
-                        error=str(exc),
-                    )
-                    raise
+            try:
+                if target in ("all", "ai"):
+                    try:
+                        ai_res = run_ai_research_cycle(
+                            self.ai_store,
+                            research_items,
+                            api_key=gemini_key,
+                            market=self.market,
+                            market_regime=regime,
+                            lessons=lessons,
+                            trading_style=trading_style,
+                        )
+                        with self._lock:
+                            self._config["last_ai_engine"] = ai_res["engine"]
+                        for dec in ai_res["decisions"]:
+                            new_logs.append({**dec, "engine": ai_res["engine"], "timestamp": now_iso})
+                            if dec.get("lesson"):
+                                new_lessons.append(str(dec["lesson"]))
+                        telemetry_store.record_bot_run(
+                            market=self.market,
+                            competitor="ai",
+                            trading_style=trading_style,
+                            success=True,
+                            orders_executed=len(ai_res.get("orders") or []),
+                        )
+                    except Exception as exc:
+                        telemetry_store.record_bot_run(
+                            market=self.market,
+                            competitor="ai",
+                            trading_style=trading_style,
+                            success=False,
+                            error=str(exc),
+                        )
+                        raise
 
-            if target in ("all", "python"):
-                try:
-                    py_res = run_python_quant_cycle(
-                        self.python_store,
-                        research_items,
-                        market=self.market,
-                        market_regime=regime,
-                        trading_style=trading_style,
-                    )
-                    with self._lock:
-                        self._config["last_python_engine"] = py_res["engine"]
-                    for dec in py_res["decisions"]:
-                        new_logs.append({**dec, "engine": py_res["engine"], "timestamp": now_iso})
-                        if dec.get("lesson"):
-                            new_lessons.append(str(dec["lesson"]))
-                    telemetry_store.record_bot_run(
-                        market=self.market,
-                        competitor="python",
-                        trading_style=trading_style,
-                        success=True,
-                        orders_executed=len(py_res.get("orders") or []),
-                    )
-                except Exception as exc:
-                    telemetry_store.record_bot_run(
-                        market=self.market,
-                        competitor="python",
-                        trading_style=trading_style,
-                        success=False,
-                        error=str(exc),
-                    )
-                    raise
+                if target in ("all", "python"):
+                    try:
+                        py_res = run_python_quant_cycle(
+                            self.python_store,
+                            research_items,
+                            market=self.market,
+                            market_regime=regime,
+                            trading_style=trading_style,
+                        )
+                        with self._lock:
+                            self._config["last_python_engine"] = py_res["engine"]
+                        for dec in py_res["decisions"]:
+                            new_logs.append({**dec, "engine": py_res["engine"], "timestamp": now_iso})
+                            if dec.get("lesson"):
+                                new_lessons.append(str(dec["lesson"]))
+                        telemetry_store.record_bot_run(
+                            market=self.market,
+                            competitor="python",
+                            trading_style=trading_style,
+                            success=True,
+                            orders_executed=len(py_res.get("orders") or []),
+                        )
+                    except Exception as exc:
+                        telemetry_store.record_bot_run(
+                            market=self.market,
+                            competitor="python",
+                            trading_style=trading_style,
+                            success=False,
+                            error=str(exc),
+                        )
+                        raise
+            finally:
+                new_logs.sort(key=lambda d: (0 if d.get("executed") else 1))
+                with self._lock:
+                    if new_lessons:
+                        merged = new_lessons + list(self._config.get("lessons") or [])
+                        self._config["lessons"] = list(dict.fromkeys(merged))[:12]
+                    if new_logs or target in ("all", "ai", "python"):
+                        self._config["last_run_at"] = now_iso
+                        self._save_json(self._config_path, self._config)
+                    if new_logs:
+                        self._logs = (new_logs + self._logs)[:120]
+                        self._save_json(self._logs_path, self._logs)
+                self._last_autopilot_ts = time.time()
 
-            new_logs.sort(key=lambda d: (0 if d.get("executed") else 1))
-
-            with self._lock:
-                if new_lessons:
-                    merged = new_lessons + list(self._config.get("lessons") or [])
-                    self._config["lessons"] = list(dict.fromkeys(merged))[:12]
-                self._config["last_run_at"] = now_iso
-                self._save_json(self._config_path, self._config)
-                self._logs = (new_logs + self._logs)[:120]
-                self._save_json(self._logs_path, self._logs)
-
-            self._last_autopilot_ts = time.time()
             return self.get_arena_state()
 
     def set_autopilot(
@@ -410,26 +414,32 @@ class ArenaManager:
             self._save_json(self._config_path, self._config)
         return self.get_arena_state()
 
+    def save_gemini_key_only(self, gemini_api_key: str) -> None:
+        with self._lock:
+            self._config["gemini_api_key"] = gemini_api_key.strip()
+            self._save_json(self._config_path, self._config)
+
     def reset_arena(
         self,
         target: Literal["ai", "python", "bots", "all"] = "bots",
         starting_balance: float = DEFAULT_STARTING_BALANCE,
     ) -> dict[str, Any]:
-        if target in ("ai", "bots", "all"):
-            self.ai_store.reset(starting_balance)
-        if target in ("python", "bots", "all"):
-            self.python_store.reset(starting_balance)
-        if target == "all":
-            self.human_store.reset(starting_balance)
+        with self._run_lock:
+            if target in ("ai", "bots", "all"):
+                self.ai_store.reset(starting_balance)
+            if target in ("python", "bots", "all"):
+                self.python_store.reset(starting_balance)
+            if target == "all":
+                self.human_store.reset(starting_balance)
 
-        with self._lock:
-            if target in ("all", "bots"):
-                self._logs = []
-                self._config["lessons"] = []
-                self._save_json(self._config_path, self._config)
-            elif target in ("ai", "python"):
-                self._logs = [entry for entry in self._logs if entry.get("competitor") != target]
-            self._save_json(self._logs_path, self._logs)
+            with self._lock:
+                if target in ("all", "bots"):
+                    self._logs = []
+                    self._config["lessons"] = []
+                    self._save_json(self._config_path, self._config)
+                elif target in ("ai", "python"):
+                    self._logs = [entry for entry in self._logs if entry.get("competitor") != target]
+                self._save_json(self._logs_path, self._logs)
         return self.get_arena_state()
 
     def get_arena_state(self) -> dict[str, Any]:
@@ -440,11 +450,15 @@ class ArenaManager:
             self.python_store.get_snapshot(), self._market, market=self.market
         )
 
+        with self._lock:
+            cfg = dict(self._config)
+            logs = list(self._logs[:60])
+
         competitors = [
             {
                 "id": "ai",
                 "name": "Velox AI Agent",
-                "subtitle": self._config.get("last_ai_engine") or "Gemini Research Strategist",
+                "subtitle": cfg.get("last_ai_engine") or "Gemini Research Strategist",
                 "color": "#4F46E5",
                 "portfolio": ai_enriched,
             },

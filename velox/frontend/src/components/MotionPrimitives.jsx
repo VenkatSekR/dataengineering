@@ -176,9 +176,13 @@ export function SquashSegmentedControl({
     }
   };
 
+  const optionsKey = options
+    .map((o) => `${o.value}:${typeof o.label === 'string' ? o.label : ''}:${o.badge ?? ''}`)
+    .join('|');
+
   useLayoutEffect(() => {
     measure();
-  }, [value, options.length]);
+  }, [value, optionsKey]);
 
   useEffect(() => {
     const obs = new ResizeObserver(measure);
@@ -201,7 +205,7 @@ export function SquashSegmentedControl({
   return (
     <div
       ref={containerRef}
-      className={`relative inline-flex items-center rounded-xl bg-[#E3E7F0] p-1 border border-white/75 shadow-[inset_2px_2px_5px_rgba(15,23,42,0.08),inset_-2px_-2px_5px_rgba(255,255,255,0.85)] ${className}`}
+      className={`relative inline-flex max-w-full overflow-x-auto no-scrollbar items-center rounded-xl bg-[#E3E7F0] p-1 border border-white/75 shadow-[inset_2px_2px_5px_rgba(15,23,42,0.08),inset_-2px_-2px_5px_rgba(255,255,255,0.85)] ${className}`}
     >
       <div
         aria-hidden="true"
@@ -368,6 +372,7 @@ export function HoldToConfirmButton({
   const rafRef = useRef(null);
   const startRef = useRef(0);
   const hintTimerRef = useRef(null);
+  const doneTimerRef = useRef(null);
 
   const cancelHold = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -385,7 +390,7 @@ export function HoldToConfirmButton({
   };
 
   const startHold = () => {
-    if (disabled || state === 'done') return;
+    if (disabled || state === 'done' || state === 'holding') return;
     setState('holding');
     startRef.current = performance.now();
 
@@ -395,7 +400,8 @@ export function HoldToConfirmButton({
       if (pct >= 100) {
         setState('done');
         onConfirm?.();
-        setTimeout(() => {
+        clearTimeout(doneTimerRef.current);
+        doneTimerRef.current = setTimeout(() => {
           setState('idle');
           setProgress(0);
         }, 1200);
@@ -410,6 +416,7 @@ export function HoldToConfirmButton({
     () => () => {
       cancelAnimationFrame(rafRef.current);
       clearTimeout(hintTimerRef.current);
+      clearTimeout(doneTimerRef.current);
     },
     []
   );
@@ -422,6 +429,18 @@ export function HoldToConfirmButton({
       onPointerUp={cancelHold}
       onPointerLeave={cancelHold}
       onPointerCancel={cancelHold}
+      onKeyDown={(e) => {
+        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+          e.preventDefault();
+          startHold();
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          cancelHold();
+        }
+      }}
       className={`relative overflow-hidden select-none rounded-xl px-4 py-2.5 text-xs font-semibold transition-transform duration-100 active:scale-[0.97] disabled:opacity-40 ${className}`}
     >
       <span
@@ -522,6 +541,7 @@ export function FloatingInput({
   step,
   rightAddon,
   className = '',
+  ...props
 }) {
   const [focused, setFocused] = useState(false);
   const hasValue = value !== undefined && value !== null && String(value).length > 0;
@@ -540,6 +560,7 @@ export function FloatingInput({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         placeholder=" "
+        {...props}
         className={`glass-input peer w-full rounded-xl px-3.5 pt-5 pb-2 text-base font-semibold text-slate-900 font-mono tabular-nums ${
           rightAddon ? 'pr-16' : ''
         } ${className}`}

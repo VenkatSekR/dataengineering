@@ -118,9 +118,30 @@ class TelemetryStore:
             try:
                 loaded = json.loads(self._path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
-                    for key in ("gemini", "smartapi", "runs"):
-                        if isinstance(loaded.get(key), dict):
-                            base[key].update(loaded[key])
+                    if isinstance(loaded.get("gemini"), dict):
+                        base["gemini"].update(loaded["gemini"])
+                        if not isinstance(base["gemini"].get("models"), dict):
+                            base["gemini"]["models"] = {}
+                    if isinstance(loaded.get("smartapi"), dict):
+                        loaded_eps = loaded["smartapi"].get("endpoints")
+                        base["smartapi"].update(
+                            {k: v for k, v in loaded["smartapi"].items() if k != "endpoints"}
+                        )
+                        if isinstance(loaded_eps, dict):
+                            for ep_k, ep_def in base["smartapi"]["endpoints"].items():
+                                if isinstance(loaded_eps.get(ep_k), dict):
+                                    ep_def.update(loaded_eps[ep_k])
+                    if isinstance(loaded.get("runs"), dict):
+                        for mkt in ("IN", "US"):
+                            m_loaded = loaded["runs"].get(mkt)
+                            if isinstance(m_loaded, dict):
+                                for comp in ("ai", "python"):
+                                    c_loaded = m_loaded.get(comp)
+                                    if isinstance(c_loaded, dict):
+                                        for st_k in ("INTRADAY", "INTERDAY"):
+                                            st_loaded = c_loaded.get(st_k)
+                                            if isinstance(st_loaded, dict):
+                                                base["runs"][mkt][comp][st_k].update(st_loaded)
                     if isinstance(loaded.get("events"), list):
                         base["events"] = loaded["events"][:60]
                     base["seeded_from_logs"] = bool(loaded.get("seeded_from_logs", False))

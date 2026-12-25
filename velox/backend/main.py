@@ -100,10 +100,13 @@ class ResetRequest(BaseModel):
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    peer = request.client.host if request.client else "unknown"
+    # Only trust forwarding headers when coming through local reverse proxy / cloudflared tunnel
+    if peer in ("127.0.0.1", "::1", "localhost"):
+        forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return peer
 
 
 def _is_https(request: Request) -> bool:
@@ -397,9 +400,15 @@ def toggle_arena_autopilot(payload: ArenaAutopilotRequest, market: str = Query(d
 @app.post("/api/arena/reset")
 def reset_arena(payload: ArenaResetRequest, market: str = Query(default="IN")):
     try:
-        _, _, mgr, _ = _market_ctx(market)
+        mkt, store, mgr, _ = _market_ctx(market)
         state = mgr.reset_arena(payload.target, payload.starting_balance)
-        state["usd_inr_rate"] = market_service.get_usd_inr_rate()
+        fx_rate = market_service.get_usd_inr_rate()
+        state["usd_inr_rate"] = fx_rate
+        if payload.target == "all":
+            human_port = enrich_portfolio(store.get_snapshot(), market_service, market=mkt)
+            human_port["usd_inr_rate"] = fx_rate
+            human_port["market_clock"] = get_market_clock(mkt)
+            state["human_portfolio"] = human_port
         return state
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -408,14 +417,16 @@ def reset_arena(payload: ArenaResetRequest, market: str = Query(default="IN")):
 @app.post("/api/arena/config")
 def update_arena_config(payload: ArenaConfigRequest, market: str = Query(default="IN")):
     try:
-        _, _, mgr, _ = _market_ctx(market)
+        mkt, _, mgr, _ = _market_ctx(market)
         if payload.gemini_api_key is not None:
-            arena_manager.update_config(gemini_api_key=payload.gemini_api_key)
-            arena_us_manager.update_config(gemini_api_key=payload.gemini_api_key)
-        return mgr.update_config(
+            other_mgr = arena_us_manager if mkt == "IN" else arena_manager
+            other_mgr.save_gemini_key_only(payload.gemini_api_key)
+        state = mgr.update_config(
             gemini_api_key=payload.gemini_api_key,
             watchlist=payload.watchlist,
         )
+        state["usd_inr_rate"] = market_service.get_usd_inr_rate()
+        return state
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

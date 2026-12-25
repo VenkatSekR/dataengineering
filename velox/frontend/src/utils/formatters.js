@@ -76,6 +76,7 @@ export function formatTimestampMarket(isoString, market = 'IN') {
   const isUS = String(market).toUpperCase() === 'US';
   try {
     const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return '—';
     if (isUS) {
       return date.toLocaleString('en-US', {
         timeZone: 'America/New_York',
@@ -117,6 +118,50 @@ export function formatTimestampDual(isoString, market = 'IN') {
 export function shortTicker(symbol) {
   if (!symbol) return '';
   return symbol.replace(/\.(NS|BO)$/i, '');
+}
+
+export function sanitizeSeriesData(points) {
+  if (!Array.isArray(points) || points.length === 0) return [];
+  const byTime = new Map();
+  for (const pt of points) {
+    const t = Number(pt?.time);
+    const v = Number(pt?.value);
+    if (Number.isFinite(t) && t > 0 && Number.isFinite(v)) {
+      byTime.set(Math.trunc(t), { time: Math.trunc(t), value: v });
+    }
+  }
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+}
+
+export function sanitizeCandles(bars) {
+  if (!Array.isArray(bars) || bars.length === 0) return [];
+  const byTime = new Map();
+  for (const bar of bars) {
+    const t = Number(bar?.time);
+    const o = Number(bar?.open);
+    const h = Number(bar?.high);
+    const l = Number(bar?.low);
+    const c = Number(bar?.close);
+    if (
+      Number.isFinite(t) &&
+      t > 0 &&
+      Number.isFinite(o) &&
+      Number.isFinite(h) &&
+      Number.isFinite(l) &&
+      Number.isFinite(c) &&
+      Math.min(o, h, l, c) > 0
+    ) {
+      byTime.set(Math.trunc(t), {
+        time: Math.trunc(t),
+        open: o,
+        high: Math.max(h, o, c),
+        low: Math.min(l, o, c),
+        close: c,
+        volume: Number.isFinite(Number(bar?.volume)) ? Math.max(0, Number(bar.volume)) : 0,
+      });
+    }
+  }
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
 }
 
 export function formatChartTimeMarket(unixSeconds, market = 'IN') {

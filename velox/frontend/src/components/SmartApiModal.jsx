@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, PlugZap, ShieldCheck, Unplug, X } from 'lucide-react';
 import { FloatingInput, ProgressMorphButton } from './MotionPrimitives';
 
@@ -17,29 +17,50 @@ export default function SmartApiModal({
   const [disconnecting, setDisconnecting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [exiting, setExiting] = useState(false);
+  const exitTimerRef = useRef(null);
+  const successTimerRef = useRef(null);
+
+  const handleClose = useCallback(() => {
+    if (exiting) return;
+    setExiting(true);
+    clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = setTimeout(() => {
+      setExiting(false);
+      onClose();
+    }, 150);
+  }, [exiting, onClose]);
 
   useEffect(() => {
     if (open) {
+      clearTimeout(exitTimerRef.current);
+      clearTimeout(successTimerRef.current);
       setExiting(false);
       setErrorMsg('');
       setConnectState('idle');
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, handleClose]);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(exitTimerRef.current);
+      clearTimeout(successTimerRef.current);
+    };
+  }, []);
+
   if (!open && !exiting) return null;
 
   const isConnected = Boolean(status?.connected);
   const isConfigured = Boolean(status?.configured);
   const wsConnected = Boolean(status?.ws_connected);
-
-  const handleClose = () => {
-    if (exiting) return;
-    setExiting(true);
-    setTimeout(() => {
-      setExiting(false);
-      onClose();
-    }, 150);
-  };
 
   const hasAllTyped = Boolean(
     apiKey.trim() && clientId.trim() && mpin.trim() && totpSecret.trim()
@@ -63,7 +84,8 @@ export default function SmartApiModal({
         setApiKey('');
         setMpin('');
         setTotpSecret('');
-        setTimeout(() => {
+        clearTimeout(successTimerRef.current);
+        successTimerRef.current = setTimeout(() => {
           setConnectState('idle');
           handleClose();
         }, 900);
@@ -98,7 +120,10 @@ export default function SmartApiModal({
       }`}
     >
       <div
-        className={`glass-panel w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 ${
+        role="dialog"
+        aria-modal="true"
+        aria-label="Angel One SmartAPI Settings"
+        className={`glass-panel w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 ${
           exiting ? 'animate-sheet-exit' : 'animate-sheet-enter'
         }`}
       >
@@ -127,6 +152,7 @@ export default function SmartApiModal({
           <button
             type="button"
             onClick={handleClose}
+            aria-label="Close modal"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-900/[0.06] hover:text-slate-700"
           >
             <X className="h-4 w-4" />

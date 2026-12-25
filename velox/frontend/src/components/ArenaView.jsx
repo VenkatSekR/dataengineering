@@ -28,6 +28,7 @@ import {
   formatPercent,
   formatTimestampDual,
   formatUsdInr,
+  sanitizeSeriesData,
   shortTicker,
 } from '../utils/formatters';
 
@@ -81,6 +82,15 @@ export default function ArenaView({
   const [keyExiting, setKeyExiting] = useState(false);
   const [keyInput, setKeyInput] = useState('');
   const [savingKey, setSavingKey] = useState(false);
+  const keyTimerRef = useRef(null);
+  const runTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(keyTimerRef.current);
+      clearTimeout(runTimerRef.current);
+    };
+  }, []);
 
   const leaderboard = arena?.leaderboard || [];
   const competitors = arena?.competitors || {};
@@ -97,14 +107,11 @@ export default function ArenaView({
     (competitors?.python?.intraday_positions?.length || 0);
   const marketOpen = Boolean(arena?.market_clock?.market_open);
 
-  useEffect(() => {
-    onRefreshArena?.();
-  }, [onRefreshArena, market]);
-
   const closeKeyPopover = () => {
     if (!keyOpen) return;
     setKeyExiting(true);
-    setTimeout(() => {
+    clearTimeout(keyTimerRef.current);
+    keyTimerRef.current = setTimeout(() => {
       setKeyOpen(false);
       setKeyExiting(false);
     }, 150);
@@ -209,9 +216,13 @@ export default function ArenaView({
 
     ['ai', 'python'].forEach((id) => {
       const series = seriesRefs.current[id];
-      const curve = competitors?.[id]?.simulation?.equity_curve || [];
-      if (series && curve.length > 0) {
-        series.setData(curve);
+      const curve = sanitizeSeriesData(competitors?.[id]?.simulation?.equity_curve || []);
+      if (series) {
+        try {
+          series.setData(curve);
+        } catch {
+          // ignore transient chart render error
+        }
       }
     });
 
@@ -239,14 +250,15 @@ export default function ArenaView({
     chart.timeScale().fitContent();
   }, [competitors, market]);
 
-  const handleRunBoth = async () => {
+  const handleRunTarget = async (target = 'all') => {
     if (runStatus === 'loading') return;
+    clearTimeout(runTimerRef.current);
     setRunStatus('loading');
     try {
-      const ok = await onRunCycle('all');
+      const ok = await onRunCycle(target);
       if (ok) {
         setRunStatus('success');
-        setTimeout(() => setRunStatus('idle'), 1100);
+        runTimerRef.current = setTimeout(() => setRunStatus('idle'), 1100);
       } else {
         setRunStatus('idle');
       }
@@ -522,7 +534,15 @@ export default function ArenaView({
                     <span className="text-slate-500">AI Brain</span>
                     <button
                       type="button"
-                      onClick={() => (keyOpen ? closeKeyPopover() : setKeyOpen(true))}
+                      onClick={() => {
+                        if (keyOpen && !keyExiting) {
+                          closeKeyPopover();
+                        } else {
+                          clearTimeout(keyTimerRef.current);
+                          setKeyExiting(false);
+                          setKeyOpen(true);
+                        }
+                      }}
                       className="underline-sweep inline-flex items-center gap-1 font-medium text-indigo-600"
                     >
                       <KeyRound className="h-3 w-3" />
@@ -624,7 +644,7 @@ export default function ArenaView({
               <div className="space-y-2.5 pt-2 border-t border-slate-900/[0.07]">
                 <ProgressMorphButton
                   type="button"
-                  onClick={handleRunBoth}
+                  onClick={() => handleRunTarget('all')}
                   status={runStatus}
                   tone="blue"
                   idleLabel={
@@ -641,7 +661,7 @@ export default function ArenaView({
                   <MagneticButton
                     type="button"
                     disabled={runStatus === 'loading'}
-                    onClick={() => onRunCycle('ai')}
+                    onClick={() => handleRunTarget('ai')}
                     className="glass-pill rounded-xl py-2 text-xs font-medium text-indigo-700 disabled:opacity-40"
                   >
                     Run AI Only
@@ -649,7 +669,7 @@ export default function ArenaView({
                   <MagneticButton
                     type="button"
                     disabled={runStatus === 'loading'}
-                    onClick={() => onRunCycle('python')}
+                    onClick={() => handleRunTarget('python')}
                     className="glass-pill rounded-xl py-2 text-xs font-medium text-amber-700 disabled:opacity-40"
                   >
                     Run Python

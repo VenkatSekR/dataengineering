@@ -32,19 +32,44 @@ def _fmt_12h_ist(dt_ist: datetime) -> str:
     return dt_ist.strftime("%I:%M:%S %p IST").lstrip("0")
 
 
+NSE_HOLIDAYS: set[str] = {
+    # 2025-2027 NSE major equity holidays
+    "2025-02-26", "2025-03-14", "2025-03-31", "2025-04-10", "2025-04-14",
+    "2025-04-18", "2025-05-01", "2025-08-15", "2025-08-27", "2025-10-02",
+    "2025-10-21", "2025-10-22", "2025-11-05", "2025-12-25",
+    "2026-01-26", "2026-03-03", "2026-03-20", "2026-03-26", "2026-03-31",
+    "2026-04-03", "2026-04-14", "2026-05-01", "2026-05-27", "2026-06-26",
+    "2026-09-14", "2026-10-02", "2026-10-20", "2026-11-08", "2026-11-10",
+    "2026-11-24", "2026-12-25",
+    "2027-01-26", "2027-03-22", "2027-03-26", "2027-04-14", "2027-08-15",
+    "2027-10-02", "2027-12-25",
+}
+
+US_HOLIDAYS: set[str] = {
+    # 2025-2027 NYSE/Nasdaq full holidays
+    "2025-01-01", "2025-01-20", "2025-02-17", "2025-04-18", "2025-05-26",
+    "2025-06-19", "2025-07-04", "2025-09-01", "2025-11-27", "2025-12-25",
+    "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25",
+    "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+    "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
+    "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+}
+
+
 def get_nse_market_clock(now: datetime | None = None) -> dict[str, Any]:
-    """Return Indian NSE Equity market clock status in IST (9:15 AM - 3:30 PM Mon-Fri)."""
+    """Return Indian NSE Equity market clock status in IST (9:15 AM - 3:30 PM Mon-Fri, excl. holidays)."""
     now_ist = (now or datetime.now(IST)).astimezone(IST)
-    is_weekday = now_ist.weekday() < 5
+    ist_date = now_ist.strftime("%Y-%m-%d")
+    is_trading_day = (now_ist.weekday() < 5) and (ist_date not in NSE_HOLIDAYS)
     open_dt = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
     close_dt = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
     pre_open_dt = now_ist.replace(hour=9, minute=0, second=0, microsecond=0)
 
-    market_open = is_weekday and (open_dt <= now_ist < close_dt)
+    market_open = is_trading_day and (open_dt <= now_ist < close_dt)
     if market_open:
         status = "OPEN"
         price_source = "LIVE_MARKET"
-    elif is_weekday and pre_open_dt <= now_ist < open_dt:
+    elif is_trading_day and pre_open_dt <= now_ist < open_dt:
         status = "PRE_OPEN"
         price_source = "CLOSING_PRICE"
     else:
@@ -73,13 +98,16 @@ def get_us_market_clock(now: datetime | None = None) -> dict[str, Any]:
     wd = now_et.weekday()  # Mon=0 .. Sun=6
     mins = now_et.hour * 60 + now_et.minute
     tz_abbr = now_et.tzname() or "ET"
+    et_date = now_et.strftime("%Y-%m-%d")
 
+    # Holiday close (full US exchange holidays)
+    is_holiday = et_date in US_HOLIDAYS
     # Weekend close: Fri >= 20:00 ET, all Sat, Sun < 21:00 ET
     is_weekend_closed = (wd == 4 and mins >= 20 * 60) or (wd == 5) or (wd == 6 and mins < 21 * 60)
     # Daily 1h maintenance pause: Mon-Thu 20:00 - 21:00 ET
     is_maintenance = (wd in (0, 1, 2, 3)) and (20 * 60 <= mins < 21 * 60)
 
-    if is_weekend_closed:
+    if is_holiday or is_weekend_closed:
         market_open = False
         status = "CLOSED"
         price_source = "CLOSING_PRICE"
@@ -127,9 +155,9 @@ def get_next_market_open(market: str = "IN", after_dt: datetime | None = None) -
 
     if mkt == "IN":
         cur_ist = base.astimezone(IST)
-        for day_offset in range(0, 8):
+        for day_offset in range(0, 10):
             cand_day = cur_ist + timedelta(days=day_offset)
-            if cand_day.weekday() >= 5:
+            if cand_day.weekday() >= 5 or cand_day.strftime("%Y-%m-%d") in NSE_HOLIDAYS:
                 continue
             open_ist = cand_day.replace(hour=9, minute=15, second=0, microsecond=0)
             if open_ist > cur_ist:
@@ -137,20 +165,27 @@ def get_next_market_open(market: str = "IN", after_dt: datetime | None = None) -
         return cur_ist + timedelta(days=1)
 
     cur_et = base.astimezone(US_ET)
-    wd = cur_et.weekday()
-    mins = cur_et.hour * 60 + cur_et.minute
-    if wd in (0, 1, 2, 3) and 20 * 60 <= mins < 21 * 60:
-        return cur_et.replace(hour=21, minute=0, second=0, microsecond=0)
-    # Otherwise jump forward to upcoming Sunday 21:00 ET
-    days_to_sun = (6 - wd) % 7
-    if wd == 6 and mins >= 21 * 60:
+    if get_us_market_clock(base)["market_open"]:
         return cur_et
-    next_sun = (cur_et + timedelta(days=days_to_sun)).replace(
-        hour=21, minute=0, second=0, microsecond=0
-    )
-    if next_sun <= cur_et:
-        next_sun += timedelta(days=7)
-    return next_sun
+
+    candidates: list[datetime] = []
+    for day_offset in range(0, 10):
+        cand_day = cur_et + timedelta(days=day_offset)
+        cand_str = cand_day.strftime("%Y-%m-%d")
+        next_day = cand_day + timedelta(days=1)
+        next_str = next_day.strftime("%Y-%m-%d")
+        wd_c = cand_day.weekday()
+
+        if wd_c < 5 and cand_str not in US_HOLIDAYS:
+            open_04 = cand_day.replace(hour=4, minute=0, second=0, microsecond=0)
+            if open_04 > cur_et:
+                candidates.append(open_04)
+        if next_day.weekday() < 5 and next_str not in US_HOLIDAYS and wd_c in (6, 0, 1, 2, 3):
+            open_21 = cand_day.replace(hour=21, minute=0, second=0, microsecond=0)
+            if open_21 > cur_et:
+                candidates.append(open_21)
+
+    return min(candidates) if candidates else cur_et + timedelta(days=1)
 
 
 PRESET_STOCKS = [
@@ -371,8 +406,13 @@ class MarketDataService:
                             if not ext_close_series.empty:
                                 ext_price = _safe_float(ext_close_series.iloc[-1])
                                 if ext_price > 0:
-                                    # Keep latest regular close as reference for pre/after-hours % change
-                                    if live_price > 0:
+                                    # Keep regularMarketPreviousClose when available; only fallback if missing
+                                    reg_prev = _safe_float(
+                                        fast_info.get("regularMarketPreviousClose") if fast_info is not None else 0.0
+                                    )
+                                    if reg_prev > 0:
+                                        prev_close = reg_prev
+                                    elif prev_close <= 0 and live_price > 0:
                                         prev_close = live_price
                                     live_price = ext_price
                                     try:
@@ -431,11 +471,13 @@ class MarketDataService:
                 change = round(price - prev_close, 2)
                 change_pct = round((change / prev_close) * 100, 2) if prev_close > 0 else 0.0
 
-                self._resolved_symbols[symbol] = candidate
+                with self._lock:
+                    self._resolved_symbols[symbol] = candidate
+                    resolved_name = SYMBOL_NAME_MAP.get(symbol, symbol.replace(".NS", ""))
                 return {
                     "symbol": symbol,
                     "resolved_symbol": candidate,
-                    "name": SYMBOL_NAME_MAP.get(symbol, symbol.replace(".NS", "")),
+                    "name": resolved_name,
                     "price": round(price, 2),
                     "previous_close": round(prev_close, 2),
                     "change": change,
@@ -464,6 +506,12 @@ class MarketDataService:
         cache = self._live_quote_cache if clock["market_open"] else self._quote_cache
         key = (mkt, symbol)
 
+        if not force:
+            with self._lock:
+                cached = cache.get(key)
+                if cached is not None:
+                    return {**cached, **clock, "cached": True}
+
         if mkt == "IN" and self._smartapi is not None and self._smartapi.is_active():
             try:
                 smart_res = self._smartapi.get_quotes([symbol], clock)
@@ -476,12 +524,6 @@ class MarketDataService:
                     return data
             except Exception as exc:
                 logger.debug("SmartAPI quote fallback for %s: %s", symbol, exc)
-
-        if not force:
-            with self._lock:
-                cached = cache.get(key)
-                if cached is not None:
-                    return {**cached, **clock, "cached": True}
 
         future = self._executor.submit(self._fetch_quote_sync, symbol, mkt)
         try:
@@ -507,9 +549,21 @@ class MarketDataService:
         results: dict[str, dict[str, Any]] = {}
         missing: list[str] = []
 
-        if mkt == "IN" and self._smartapi is not None and self._smartapi.is_active():
+        pending = list(normalized)
+        if not force:
+            with self._lock:
+                pending = []
+                for sym in normalized:
+                    key = (mkt, sym)
+                    cached = cache.get(key)
+                    if cached is not None:
+                        results[sym] = {**cached, **clock, "cached": True}
+                    else:
+                        pending.append(sym)
+
+        if pending and mkt == "IN" and self._smartapi is not None and self._smartapi.is_active():
             try:
-                smart_res = self._smartapi.get_quotes(normalized, clock)
+                smart_res = self._smartapi.get_quotes(pending, clock)
                 with self._lock:
                     for sym, data in smart_res.items():
                         key = (mkt, sym)
@@ -517,21 +571,12 @@ class MarketDataService:
                         self._quote_cache[key] = data
                         self._stale_quotes[key] = data
                         results[sym] = data
-                missing = [s for s in normalized if s not in results]
+                missing = [s for s in pending if s not in results]
             except Exception as exc:
                 logger.debug("SmartAPI batch fallback: %s", exc)
-                missing = list(normalized)
-        elif not force:
-            with self._lock:
-                for sym in normalized:
-                    key = (mkt, sym)
-                    cached = cache.get(key)
-                    if cached is not None:
-                        results[sym] = {**cached, **clock, "cached": True}
-                    else:
-                        missing.append(sym)
+                missing = list(pending)
         else:
-            missing = normalized
+            missing = pending
 
         if not missing:
             return results
@@ -561,10 +606,13 @@ class MarketDataService:
 
         for candidate in self._candidate_symbols(symbol):
             try:
+                used_interval = interval
                 ticker = yf.Ticker(candidate)
                 df = ticker.history(
                     period=period, interval=interval, auto_adjust=False, prepost=use_prepost
                 )
+                if df is not None and not df.empty:
+                    df = df.dropna(subset=["Open", "High", "Low", "Close"])
 
                 if timeframe in ("1MIN", "1D") and (df is None or df.empty):
                     fallback_interval = "1m" if timeframe == "1MIN" else "5m"
@@ -572,17 +620,20 @@ class MarketDataService:
                         period="5d", interval=fallback_interval, auto_adjust=False, prepost=use_prepost
                     )
                     if df is not None and not df.empty:
-                        latest_date = df.index[-1].date()
-                        df = df[df.index.date == latest_date]
+                        df = df.dropna(subset=["Open", "High", "Low", "Close"])
+                        if not df.empty:
+                            used_interval = fallback_interval
+                            latest_date = df.index[-1].date()
+                            df = df[df.index.date == latest_date]
 
                 if df is None or df.empty:
                     df = ticker.history(period="1mo", interval="1d", auto_adjust=False)
+                    if df is not None and not df.empty:
+                        df = df.dropna(subset=["Open", "High", "Low", "Close"])
+                        if not df.empty:
+                            used_interval = "1d"
 
                 if df is None or df.empty:
-                    continue
-
-                df = df.dropna(subset=["Open", "High", "Low", "Close"])
-                if df.empty:
                     continue
 
                 seen_times: set[int] = set()
@@ -614,12 +665,13 @@ class MarketDataService:
                 if not candles:
                     continue
 
-                self._resolved_symbols[symbol] = candidate
+                with self._lock:
+                    self._resolved_symbols[symbol] = candidate
                 return {
                     "symbol": symbol,
                     "market": market,
                     "timeframe": timeframe,
-                    "interval": interval,
+                    "interval": used_interval,
                     "candles": candles,
                     "stale": False,
                     "cached": False,
@@ -700,7 +752,8 @@ class MarketDataService:
 
                 name = str(item.get("shortname") or item.get("longname") or short)
                 entry = {"symbol": sym, "short": short, "name": name}
-                SYMBOL_NAME_MAP.setdefault(sym, name)
+                with self._lock:
+                    SYMBOL_NAME_MAP.setdefault(sym, name)
 
                 if market == "IN" and sym.endswith(".NS"):
                     primary.append(entry)

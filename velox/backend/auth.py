@@ -81,6 +81,15 @@ class AuthManager:
         """Verify PIN with per-IP sliding window rate limiting. Returns (ok, retry_after_sec)."""
         now = time.time()
         with self._lock:
+            # Prune stale IPs to bound _failed_attempts memory growth
+            if len(self._failed_attempts) > 64:
+                stale_ips = [
+                    ip for ip, ts_list in list(self._failed_attempts.items())
+                    if not any(now - t < LOCKOUT_SECONDS for t in ts_list)
+                ]
+                for ip in stale_ips:
+                    self._failed_attempts.pop(ip, None)
+
             attempts = [t for t in self._failed_attempts[client_ip] if now - t < LOCKOUT_SECONDS]
             self._failed_attempts[client_ip] = attempts
             if len(attempts) >= MAX_FAILED_ATTEMPTS:

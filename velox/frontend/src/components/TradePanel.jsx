@@ -56,7 +56,31 @@ export default function TradePanel({
       ? (posDir === 'LONG' && side === 'SELL') || (posDir === 'SHORT' && side === 'BUY')
       : !isIntraday && side === 'SELL';
 
-  const maxMarginQty = price > 0 ? Math.floor((cashBalance * leverage) / price) : 0;
+  const calcEstCharges = (qtyVal) => {
+    const tot = round2(Math.max(0, qtyVal) * price);
+    if (!isIntraday || tot <= 0) return 0;
+    if (isUS) {
+      const regFee = side === 'SELL' && tot >= 50 ? Math.max(0.02, tot * 0.00003) : 0;
+      return round2(tot * 0.0002 + regFee);
+    }
+    const brok = Math.min(20, tot * 0.0003);
+    const stt = side === 'SELL' ? tot * 0.00025 : 0;
+    const exch = tot * 0.0000307;
+    const gst = (brok + exch) * 0.18;
+    const stamp = side === 'BUY' ? tot * 0.00003 : 0;
+    return round2(brok + stt + exch + gst + stamp);
+  };
+
+  let maxMarginQty = price > 0 ? Math.floor((cashBalance * leverage) / price) : 0;
+  if (isIntraday && maxMarginQty > 0) {
+    while (
+      maxMarginQty > 0 &&
+      round2(round2(maxMarginQty * price) / leverage) + calcEstCharges(maxMarginQty) >
+        cashBalance + 0.001
+    ) {
+      maxMarginQty -= 1;
+    }
+  }
   const maxAllowedQty = isClosingOrCovering ? heldQty : maxMarginQty;
 
   useEffect(() => {
@@ -68,19 +92,7 @@ export default function TradePanel({
   const parsedQty = Math.max(0, Math.floor(Number(qtyInput) || 0));
   const orderTotal = round2(parsedQty * price);
   const marginRequired = isIntraday ? round2(orderTotal / leverage) : orderTotal;
-  const estCharges = (() => {
-    if (!isIntraday || orderTotal <= 0) return 0;
-    if (isUS) {
-      const regFee = side === 'SELL' && orderTotal >= 50 ? Math.max(0.02, orderTotal * 0.00003) : 0;
-      return round2(orderTotal * 0.0002 + regFee);
-    }
-    const brok = Math.min(20, orderTotal * 0.0003);
-    const stt = side === 'SELL' ? orderTotal * 0.00025 : 0;
-    const exch = orderTotal * 0.0000307;
-    const gst = (brok + exch) * 0.18;
-    const stamp = side === 'BUY' ? orderTotal * 0.00003 : 0;
-    return round2(brok + stt + exch + gst + stamp);
-  })();
+  const estCharges = calcEstCharges(parsedQty);
 
   const isBuy = side === 'BUY';
   const exceedsMargin = !isClosingOrCovering && marginRequired + estCharges > cashBalance + 0.001;

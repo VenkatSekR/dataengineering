@@ -10,6 +10,7 @@ import {
   formatPercent,
   formatUsdInr,
   formatVolume,
+  sanitizeCandles,
   shortTicker,
 } from '../utils/formatters';
 
@@ -47,9 +48,13 @@ export default function TradingChart({
   const intradayPriceLineRef = useRef(null);
   const prevPriceRef = useRef(null);
   const prevSymbolRef = useRef(symbol);
+  const tickFlashTimerRef = useRef(null);
+  const liveBarHLRef = useRef({ key: '', high: 0, low: 0 });
 
   const [chartType, setChartType] = useState('candles');
   const [tickFlash, setTickFlash] = useState(null);
+
+  useEffect(() => () => clearTimeout(tickFlashTimerRef.current), []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -192,56 +197,81 @@ export default function TradingChart({
     const volumeSeries = volumeSeriesRef.current;
     if (!chart || !series || !volumeSeries) return;
 
-    if (!candles || candles.length === 0) {
-      series.setData([]);
-      volumeSeries.setData([]);
+    const cleanBars = sanitizeCandles(candles);
+    if (cleanBars.length === 0) {
+      try {
+        series.setData([]);
+        volumeSeries.setData([]);
+      } catch {
+        // ignore transient chart reset error
+      }
       return;
     }
 
-    if (chartType === 'candles') {
-      series.setData(
-        candles.map((bar) => ({
-          time: bar.time,
-          open: bar.open,
-          high: bar.high,
-          low: bar.low,
-          close: bar.close,
-        }))
-      );
+    const lastIdx = cleanBars.length - 1;
+    const lastKey = `${symbol}::${timeframe}::${cleanBars[lastIdx].time}`;
+    if (liveBarHLRef.current.key === lastKey) {
+      cleanBars[lastIdx] = {
+        ...cleanBars[lastIdx],
+        high: Math.max(cleanBars[lastIdx].high, liveBarHLRef.current.high),
+        low: Math.min(cleanBars[lastIdx].low, liveBarHLRef.current.low),
+      };
     } else {
-      const firstClose = candles[0]?.close ?? 0;
-      const lastClose = candles[candles.length - 1]?.close ?? 0;
-      const isUp = lastClose >= firstClose;
-      series.applyOptions({
-        lineColor: isUp ? '#059669' : '#E11D48',
-        topColor: isUp ? 'rgba(5, 150, 105, 0.22)' : 'rgba(225, 29, 72, 0.22)',
-        bottomColor: isUp ? 'rgba(5, 150, 105, 0.0)' : 'rgba(225, 29, 72, 0.0)',
-      });
-      series.setData(
-        candles.map((bar) => ({
-          time: bar.time,
-          value: bar.close,
-        }))
-      );
+      liveBarHLRef.current = {
+        key: lastKey,
+        high: cleanBars[lastIdx].high,
+        low: cleanBars[lastIdx].low,
+      };
     }
 
-    volumeSeries.setData(
-      candles.map((bar) => ({
-        time: bar.time,
-        value: bar.volume || 0,
-        color:
-          bar.close >= bar.open
-            ? 'rgba(5, 150, 105, 0.20)'
-            : 'rgba(225, 29, 72, 0.20)',
-      }))
-    );
+    try {
+      if (chartType === 'candles') {
+        series.setData(
+          cleanBars.map((bar) => ({
+            time: bar.time,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+          }))
+        );
+      } else {
+        const firstClose = cleanBars[0]?.close ?? 0;
+        const lastClose = cleanBars[lastIdx]?.close ?? 0;
+        const isUp = lastClose >= firstClose;
+        series.applyOptions({
+          lineColor: isUp ? '#059669' : '#E11D48',
+          topColor: isUp ? 'rgba(5, 150, 105, 0.22)' : 'rgba(225, 29, 72, 0.22)',
+          bottomColor: isUp ? 'rgba(5, 150, 105, 0.0)' : 'rgba(225, 29, 72, 0.0)',
+        });
+        series.setData(
+          cleanBars.map((bar) => ({
+            time: bar.time,
+            value: bar.close,
+          }))
+        );
+      }
 
-    chart.timeScale().applyOptions({
-      timeVisible: timeframe !== '1Y',
-      secondsVisible: false,
-    });
-    chart.timeScale().fitContent();
-  }, [candles, chartType, timeframe, market]);
+      volumeSeries.setData(
+        cleanBars.map((bar) => ({
+          time: bar.time,
+          value: bar.volume || 0,
+          color:
+            bar.close >= bar.open
+              ? 'rgba(5, 150, 105, 0.20)'
+              : 'rgba(225, 29, 72, 0.20)',
+        }))
+      );
+
+      chart.timeScale().applyOptions({
+        timeVisible: timeframe !== '1Y',
+        secondsVisible: false,
+      });
+      chart.timeScale().fitContent();
+    } catch {
+      // ignore transient chart render error
+    }
+  }, [candles, chartType, timeframe, market, symbol]);
 
   useEffect(() => {
     const series = mainSeriesRef.current;
@@ -306,19 +336,27 @@ export default function TradingChart({
 
     if (prevPriceRef.current !== null && livePrice !== prevPriceRef.current) {
       setTickFlash(livePrice > prevPriceRef.current ? 'up' : 'down');
-      const timer = setTimeout(() => setTickFlash(null), 650);
+      clearTimeout(tickFlashTimerRef.current);
+      tickFlashTimerRef.current = setTimeout(() => setTickFlash(null), 650);
       prevPriceRef.current = livePrice;
 
       const series = mainSeriesRef.current;
-      const lastBar = candles?.[candles.length - 1];
+      const cleanBars = sanitizeCandles(candles);
+      const lastBar = cleanBars[cleanBars.length - 1];
       if (series && lastBar) {
+        const lastKey = `${symbol}::${timeframe}::${lastBar.time}`;
+        const prevHigh = liveBarHLRef.current.key === lastKey ? liveBarHLRef.current.high : lastBar.high;
+        const prevLow = liveBarHLRef.current.key === lastKey ? liveBarHLRef.current.low : lastBar.low;
+        const nextHigh = Math.max(prevHigh, lastBar.high, livePrice);
+        const nextLow = Math.min(prevLow, lastBar.low, livePrice);
+        liveBarHLRef.current = { key: lastKey, high: nextHigh, low: nextLow };
         try {
           if (chartType === 'candles') {
             series.update({
               time: lastBar.time,
               open: lastBar.open,
-              high: Math.max(lastBar.high, livePrice),
-              low: Math.min(lastBar.low, livePrice),
+              high: nextHigh,
+              low: nextLow,
               close: livePrice,
             });
           } else {
@@ -328,11 +366,11 @@ export default function TradingChart({
           // ignore
         }
       }
-      return () => clearTimeout(timer);
+      return;
     }
 
     prevPriceRef.current = livePrice;
-  }, [quote?.price, symbol, candles, chartType]);
+  }, [quote?.price, symbol, timeframe, candles, chartType]);
 
   const isUS = market === 'US';
   const marketLabel = isUS ? 'US Equities (ET · IST)' : 'NSE India';

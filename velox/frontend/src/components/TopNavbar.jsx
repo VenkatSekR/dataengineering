@@ -131,6 +131,8 @@ export default function TopNavbar({
 
   const searchWrapperRef = useRef(null);
   const accountMenuRef = useRef(null);
+  const dropdownTimerRef = useRef(null);
+  const accountTimerRef = useRef(null);
 
   // Sticky header shrink on scroll
   useEffect(() => {
@@ -140,19 +142,28 @@ export default function TopNavbar({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      clearTimeout(dropdownTimerRef.current);
+      clearTimeout(accountTimerRef.current);
+    };
+  }, []);
+
   const closeDropdown = () => {
     if (!dropdownOpen) return;
     setDropdownExiting(true);
-    setTimeout(() => {
+    clearTimeout(dropdownTimerRef.current);
+    dropdownTimerRef.current = setTimeout(() => {
       setDropdownOpen(false);
       setDropdownExiting(false);
-    }, 150); // Shorter exit (150ms vs 250ms enter)
+    }, 150);
   };
 
   const closeAccountMenu = () => {
     if (!accountMenuOpen) return;
     setAccountExiting(true);
-    setTimeout(() => {
+    clearTimeout(accountTimerRef.current);
+    accountTimerRef.current = setTimeout(() => {
       setAccountMenuOpen(false);
       setAccountExiting(false);
     }, 150);
@@ -408,6 +419,7 @@ export default function TopNavbar({
                   autoCapitalize="characters"
                   value={query}
                   onFocus={() => {
+                    clearTimeout(dropdownTimerRef.current);
                     setDropdownExiting(false);
                     setDropdownOpen(true);
                   }}
@@ -627,7 +639,15 @@ export default function TopNavbar({
 
             <MagneticButton
               type="button"
-              onClick={() => (accountMenuOpen ? closeAccountMenu() : setAccountMenuOpen(true))}
+              onClick={() => {
+                if (accountMenuOpen && !accountExiting) {
+                  closeAccountMenu();
+                } else {
+                  clearTimeout(accountTimerRef.current);
+                  setAccountExiting(false);
+                  setAccountMenuOpen(true);
+                }
+              }}
               className="glass-pill flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800"
             >
               <Shield className={`h-3.5 w-3.5 ${smartApiStatus?.connected ? 'text-[#0066FF]' : 'text-slate-500'}`} />

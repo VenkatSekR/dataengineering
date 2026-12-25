@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -199,6 +201,7 @@ def enrich_portfolio(
         enriched_intraday=enriched_intraday,
     )
     simulation = _compute_simulation_analytics(
+        market="US" if str(market).upper() == "US" else "IN",
         starting_balance=starting_balance,
         cash_balance=cash_balance,
         market_value=market_value,
@@ -352,19 +355,16 @@ def _compute_liquidation_summary(
         stcg_tax = 0.0
         ltcg_tax = 0.0
     else:
-        raw_intra_tax = round(max(0.0, intraday_pnl) * (intraday_rate / 100.0), 2)
-        raw_stcg_tax = round(max(0.0, stcg_pnl) * (stcg_rate / 100.0), 2)
-        raw_ltcg_tax = round(max(0.0, ltcg_pnl - ltcg_exemption) * (ltcg_rate / 100.0), 2)
-        # Cap total estimated tax proportionally if one bucket's loss offsets another bucket's gain
-        raw_sum = raw_intra_tax + raw_stcg_tax + raw_ltcg_tax
-        if raw_sum > 0:
-            positive_sum = max(0.0, intraday_pnl) + max(0.0, stcg_pnl) + max(0.0, ltcg_pnl - ltcg_exemption)
-            scale = min(1.0, net_pnl_after_deductions / positive_sum) if positive_sum > 0 else 1.0
-            intraday_tax = round(raw_intra_tax * scale, 2)
-            stcg_tax = round(raw_stcg_tax * scale, 2)
-            ltcg_tax = round(raw_ltcg_tax * scale, 2)
-        else:
-            intraday_tax = stcg_tax = ltcg_tax = 0.0
+        # Offset any bucket losses proportionally across profitable buckets before LTCG exemption
+        pos_total = max(0.0, intraday_pnl) + max(0.0, stcg_pnl) + max(0.0, ltcg_pnl)
+        neg_total = max(0.0, -intraday_pnl) + max(0.0, -stcg_pnl) + max(0.0, -ltcg_pnl)
+        offset_ratio = max(0.0, (pos_total - neg_total) / pos_total) if pos_total > 0 else 0.0
+        eff_intra = max(0.0, intraday_pnl) * offset_ratio
+        eff_stcg = max(0.0, stcg_pnl) * offset_ratio
+        eff_ltcg = max(0.0, ltcg_pnl) * offset_ratio
+        intraday_tax = round(eff_intra * (intraday_rate / 100.0), 2)
+        stcg_tax = round(eff_stcg * (stcg_rate / 100.0), 2)
+        ltcg_tax = round(max(0.0, eff_ltcg - ltcg_exemption) * (ltcg_rate / 100.0), 2)
 
     est_total_tax = round(intraday_tax + stcg_tax + ltcg_tax, 2)
     post_tax_bank_credit = round(max(0.0, net_credit_to_bank - est_total_tax), 2)
@@ -419,13 +419,17 @@ def _parse_iso_ts(raw: str | None, fallback: int) -> int:
     if not raw:
         return fallback
     try:
-        return int(datetime.fromisoformat(raw).timestamp())
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=IST)
+        return int(dt.timestamp())
     except ValueError:
         return fallback
 
 
 def _compute_simulation_analytics(
     *,
+    market: str = "IN",
     starting_balance: float,
     cash_balance: float,
     market_value: float,
@@ -521,7 +525,8 @@ def _compute_simulation_analytics(
     # Chronological equity curve reconstruction (supports Delivery + Intraday MIS Long & Short)
     now_ts = int(datetime.now(timezone.utc).timestamp())
     equity_curve: list[dict] = []
-    chronological = list(reversed(orders))
+    leverage = 4.0 if str(market).upper() == "US" else 5.0
+    chronological = sorted(orders, key=lambda o: _parse_iso_ts(o.get("timestamp"), 0))
 
     if chronological:
         first_ts = _parse_iso_ts(chronological[0].get("timestamp"), now_ts - 60)
@@ -550,9 +555,10 @@ def _compute_simulation_analytics(
                     or (pos["direction"] == "LONG" and side == "BUY")
                     or (pos["direction"] == "SHORT" and side == "SELL")
                 )
-                margin_used = float(ord_item.get("margin_used") or round(tot / 5.0, 2))
+                raw_margin = ord_item.get("margin_used")
                 if is_opening:
-                    running_cash -= (margin_used + charges)
+                    margin_used = float(raw_margin) if raw_margin is not None else round(tot / leverage, 2)
+                    running_cash = max(0.0, running_cash - (margin_used + charges))
                     if pos:
                         old_q = pos["qty"]
                         new_q = old_q + qty
@@ -567,8 +573,24 @@ def _compute_simulation_analytics(
                             "margin": margin_used,
                         }
                 else:
-                    rpnl = float(ord_item.get("realized_pnl") or 0.0)
-                    running_cash += (margin_used + rpnl)
+                    if raw_margin is not None:
+                        margin_used = float(raw_margin)
+                    elif pos["qty"] > 0 and qty >= pos["qty"]:
+                        margin_used = pos["margin"]
+                    else:
+                        margin_used = round(pos["margin"] * (qty / max(1, pos["qty"])), 2)
+                    close_q = min(qty, pos["qty"])
+                    fallback_rpnl = (
+                        (px - pos["avg"]) * close_q
+                        if pos["direction"] == "LONG"
+                        else (pos["avg"] - px) * close_q
+                    )
+                    rpnl = (
+                        float(ord_item["realized_pnl"])
+                        if ord_item.get("realized_pnl") is not None
+                        else fallback_rpnl
+                    )
+                    running_cash = max(0.0, running_cash + margin_used + rpnl)
                     rem_q = max(0, pos["qty"] - qty)
                     if rem_q == 0:
                         del open_intraday[sym]
@@ -576,10 +598,10 @@ def _compute_simulation_analytics(
                         pos["qty"] = rem_q
                         pos["margin"] = max(0.0, pos["margin"] - margin_used)
             elif side == "BUY":
-                running_cash -= (tot + charges)
+                running_cash = max(0.0, running_cash - (tot + charges))
                 held_qty[sym] = held_qty.get(sym, 0) + qty
             elif side == "SELL":
-                running_cash += (tot - charges)
+                running_cash = max(0.0, running_cash + (tot - charges))
                 held_qty[sym] = max(0, held_qty.get(sym, 0) - qty)
             if px > 0:
                 last_price[sym] = px

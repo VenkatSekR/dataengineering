@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 IST = timezone(timedelta(hours=5, minutes=30))
+US_ET = ZoneInfo("America/New_York")
 
 MAX_POSITION_WEIGHT = 0.20      # Max 20% of equity per stock (15-20% band)
 DEFAULT_STOP_LOSS_PCT = -4.0    # Fixed stop-loss in 3-5% range
@@ -64,38 +66,65 @@ def compute_daily_pnl_pct(
     snapshot: dict[str, Any],
     quote_map: dict[str, dict[str, Any]],
     total_equity: float,
+    market: str = "IN",
 ) -> float:
-    """Compute today's combined realized + current unrealized P&L % vs equity."""
-    today_str = datetime.now(IST).strftime("%Y-%m-%d")
+    """Compute today's realized + today-opened unrealized P&L % vs equity."""
+    is_us = str(market).upper() == "US"
+    tz = US_ET if is_us else IST
+    today_str = datetime.now(tz).strftime("%Y-%m-%d")
     realized_today = 0.0
     for ord_item in snapshot.get("orders", []):
         ts = str(ord_item.get("timestamp") or "")
-        if ts.startswith(today_str) and ord_item.get("realized_pnl") is not None:
-            realized_today += float(ord_item["realized_pnl"])
+        if not ts or ord_item.get("realized_pnl") is None:
+            continue
+        try:
+            dt = datetime.fromisoformat(ts)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=IST)
+            if dt.astimezone(tz).strftime("%Y-%m-%d") == today_str:
+                realized_today += float(ord_item["realized_pnl"])
+        except ValueError:
+            if ts.startswith(today_str):
+                realized_today += float(ord_item["realized_pnl"])
 
-    unrealized_now = 0.0
+    def _opened_today(iso_str: str | None) -> bool:
+        if not iso_str:
+            return False
+        try:
+            dt = datetime.fromisoformat(str(iso_str))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=IST)
+            return dt.astimezone(tz).strftime("%Y-%m-%d") == today_str
+        except ValueError:
+            return str(iso_str).startswith(today_str)
+
+    unrealized_today = 0.0
     for sym, pos in (snapshot.get("positions") or {}).items():
+        if not _opened_today(pos.get("date") or pos.get("updated_at")):
+            continue
         qty = int(pos.get("quantity") or 0)
         avg_buy = float(pos.get("avg_buy_price") or 0.0)
         cur_px = float(quote_map.get(sym, {}).get("price", avg_buy))
-        unrealized_now += (cur_px - avg_buy) * qty
+        unrealized_today += (cur_px - avg_buy) * qty
     for sym, pos in (snapshot.get("intraday_positions") or {}).items():
         qty = int(pos.get("quantity") or 0)
         avg_entry = float(pos.get("avg_entry_price") or 0.0)
         cur_px = float(quote_map.get(sym, {}).get("price", avg_entry))
         if pos.get("direction", "LONG") == "LONG":
-            unrealized_now += (cur_px - avg_entry) * qty
+            unrealized_today += (cur_px - avg_entry) * qty
         else:
-            unrealized_now += (avg_entry - cur_px) * qty
+            unrealized_today += (avg_entry - cur_px) * qty
 
-    base = max(1.0, total_equity - (realized_today + unrealized_now))
-    return round(((realized_today + unrealized_now) / base) * 100, 2)
+    day_pnl = realized_today + unrealized_today
+    base = max(max(1.0, total_equity * 0.25), total_equity - day_pnl)
+    return round((day_pnl / base) * 100, 2)
 
 
 def recent_sell_cooldown_map(orders_history: list[dict[str, Any]]) -> dict[str, float]:
+    """Track minutes since each ticker was actually CLOSED (realized exit, Long or Short)."""
     recent: dict[str, float] = {}
-    for ord_item in orders_history[:50]:
-        if ord_item.get("side") == "SELL":
+    for ord_item in orders_history[:80]:
+        if ord_item.get("realized_pnl") is not None:
             tkr = str(ord_item.get("ticker") or "").upper()
             if tkr and tkr not in recent:
                 mins = minutes_since(ord_item.get("timestamp"))

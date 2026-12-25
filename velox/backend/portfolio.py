@@ -323,6 +323,7 @@ class PortfolioStore:
                 "timestamp": now,
             }
             orders.insert(0, order)
+            del orders[500:]
             self._data["updated_at"] = now
             self._write_disk(self._data)
             return order, json.loads(json.dumps(self._data))
@@ -334,30 +335,33 @@ class PortfolioStore:
         market_status: str = "CLOSING",
         apply_charges: bool = True,
     ) -> list[dict[str, Any]]:
-        """Close all open Intraday (MIS) positions at current prices."""
+        """Atomically close all open Intraday (MIS) positions under lock."""
         closed_orders: list[dict[str, Any]] = []
         with self._lock:
             open_items = list(self._data.get("intraday_positions", {}).items())
-        for ticker, pos in open_items:
-            qty = int(pos.get("quantity") or 0)
-            if qty <= 0:
-                continue
-            direction = str(pos.get("direction", "LONG"))
-            close_side: Literal["BUY", "SELL"] = "SELL" if direction == "LONG" else "BUY"
-            px = float(price_map.get(ticker) or pos.get("avg_entry_price") or 0.0)
-            if px <= 0:
-                continue
-            order, _ = self.execute_trade(
-                ticker=ticker,
-                side=close_side,
-                quantity=qty,
-                price=px,
-                price_source=price_source,
-                market_status=market_status,
-                apply_charges=apply_charges,
-                product="INTRADAY",
-            )
-            closed_orders.append(order)
+            for ticker, pos in open_items:
+                qty = int(pos.get("quantity") or 0)
+                if qty <= 0:
+                    continue
+                direction = str(pos.get("direction", "LONG"))
+                close_side: Literal["BUY", "SELL"] = "SELL" if direction == "LONG" else "BUY"
+                px = float(price_map.get(ticker) or pos.get("avg_entry_price") or 0.0)
+                if px <= 0:
+                    continue
+                try:
+                    order, _ = self.execute_trade(
+                        ticker=ticker,
+                        side=close_side,
+                        quantity=qty,
+                        price=px,
+                        price_source=price_source,
+                        market_status=market_status,
+                        apply_charges=apply_charges,
+                        product="INTRADAY",
+                    )
+                    closed_orders.append(order)
+                except ValueError:
+                    continue
         return closed_orders
 
     def reset(self, starting_balance: float = DEFAULT_STARTING_BALANCE) -> dict[str, Any]:

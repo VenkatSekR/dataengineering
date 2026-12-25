@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import {
   FloatingInput,
@@ -30,29 +30,43 @@ export default function ResetModal({
   const [scope, setScope] = useState(lockedScope || initialScope);
   const [submitting, setSubmitting] = useState(false);
   const [exiting, setExiting] = useState(false);
+  const exitTimerRef = useRef(null);
+
+  const handleClose = useCallback(() => {
+    if (exiting) return;
+    setExiting(true);
+    clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = setTimeout(() => {
+      setExiting(false);
+      onClose();
+    }, 150);
+  }, [exiting, onClose]);
 
   useEffect(() => {
     if (open) {
+      clearTimeout(exitTimerRef.current);
       setExiting(false);
       setScope(lockedScope || initialScope);
       setBalance('100000');
     }
   }, [open, initialScope, lockedScope, market]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, handleClose]);
+
+  useEffect(() => () => clearTimeout(exitTimerRef.current), []);
+
   if (!open && !exiting) return null;
 
   const effectiveScope = lockedScope || scope;
   const parsedBalance = Number(balance);
   const valid = Number.isFinite(parsedBalance) && parsedBalance >= 1;
-
-  const handleClose = () => {
-    if (exiting) return;
-    setExiting(true);
-    setTimeout(() => {
-      setExiting(false);
-      onClose();
-    }, 150); // Shorter exit animation
-  };
 
   const handleConfirm = async () => {
     if (!valid || submitting) return;
@@ -89,7 +103,10 @@ export default function ResetModal({
       }`}
     >
       <div
-        className={`glass-panel w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 ${
+        role="dialog"
+        aria-modal="true"
+        aria-label={modalTitle}
+        className={`glass-panel w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 ${
           exiting ? 'animate-sheet-exit' : 'animate-sheet-enter'
         }`}
       >
@@ -113,6 +130,7 @@ export default function ResetModal({
           <button
             type="button"
             onClick={handleClose}
+            aria-label="Close modal"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-900/[0.06] hover:text-slate-700"
           >
             <X className="h-4 w-4" />

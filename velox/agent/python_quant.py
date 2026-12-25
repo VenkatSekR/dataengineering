@@ -114,7 +114,8 @@ def _run_python_intraday_cycle(
     total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, lev)
     max_margin_per_stock = total_equity * MAX_POSITION_WEIGHT
     min_cash_reserve = total_equity * cash_reserve_pct(market_regime)
-    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity)
+    mkt_str = "US" if curr == "$" else "IN"
+    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity, market=mkt_str)
     daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
     recent_cooldown = recent_sell_cooldown_map(orders_history)
     regime_name = str((market_regime or {}).get("regime") or "NEUTRAL").upper()
@@ -157,21 +158,24 @@ def _run_python_intraday_cycle(
 
         if exit_reason:
             close_side: Literal["BUY", "SELL"] = "SELL" if direction == "LONG" else "BUY"
-            order, snapshot = store.execute_trade(
-                ticker=sym,
-                side=close_side,
-                quantity=qty,
-                price=price,
-                price_source=str(item.get("price_source") or "LIVE_MARKET"),
-                market_status=str(item.get("market_status") or "OPEN"),
-                apply_charges=True,
-                product="INTRADAY",
-            )
+            try:
+                order, snapshot = store.execute_trade(
+                    ticker=sym,
+                    side=close_side,
+                    quantity=qty,
+                    price=price,
+                    price_source=str(item.get("price_source") or "LIVE_MARKET"),
+                    market_status=str(item.get("market_status") or "OPEN"),
+                    apply_charges=True,
+                    product="INTRADAY",
+                )
+            except ValueError:
+                continue
             executed_orders.append(order)
             cash = float(snapshot["cash_balance"])
             intraday_positions = snapshot.get("intraday_positions", {})
             charges = float(order.get("charges") or 0.0)
-            realized = float(order.get("realized_pnl") or est_pnl)
+            realized = float(order["realized_pnl"]) if order.get("realized_pnl") is not None else est_pnl
             tag = "PROFIT" if realized >= 0 else "LOSS"
             lesson = build_trade_lesson(sym, curr, realized, pnl_pct, held_mins, item)
             decisions.append(
@@ -229,16 +233,19 @@ def _run_python_intraday_cycle(
             if qty >= 1:
                 side: Literal["BUY", "SELL"] = "BUY" if want_long else "SELL"
                 direction = "LONG" if side == "BUY" else "SHORT"
-                order, snapshot = store.execute_trade(
-                    ticker=sym,
-                    side=side,
-                    quantity=qty,
-                    price=price,
-                    price_source=str(item.get("price_source") or "LIVE_MARKET"),
-                    market_status=str(item.get("market_status") or "OPEN"),
-                    apply_charges=True,
-                    product="INTRADAY",
-                )
+                try:
+                    order, snapshot = store.execute_trade(
+                        ticker=sym,
+                        side=side,
+                        quantity=qty,
+                        price=price,
+                        price_source=str(item.get("price_source") or "LIVE_MARKET"),
+                        market_status=str(item.get("market_status") or "OPEN"),
+                        apply_charges=True,
+                        product="INTRADAY",
+                    )
+                except ValueError:
+                    continue
                 executed_orders.append(order)
                 cash = float(snapshot["cash_balance"])
                 intraday_positions = snapshot.get("intraday_positions", {})
@@ -334,7 +341,8 @@ def run_python_quant_cycle(
     total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, store.intraday_leverage())
     max_per_stock = total_equity * MAX_POSITION_WEIGHT
     min_cash_reserve = total_equity * cash_reserve_pct(market_regime)
-    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity)
+    mkt_str = "US" if curr == "$" else "IN"
+    daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity, market=mkt_str)
     daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
     recent_sell_mins = recent_sell_cooldown_map(orders_history)
     regime_name = str((market_regime or {}).get("regime") or "NEUTRAL").upper()
@@ -369,20 +377,23 @@ def run_python_quant_cycle(
             sell_reason = f"Bearish quant reversal (Score {sc}): " + "; ".join(rsn)
 
         if sell_reason:
-            order, snapshot = store.execute_trade(
-                ticker=sym,
-                side="SELL",
-                quantity=qty,
-                price=price,
-                price_source=str(item.get("price_source") or "CLOSING_PRICE"),
-                market_status=str(item.get("market_status") or "CLOSED"),
-                apply_charges=True,
-            )
+            try:
+                order, snapshot = store.execute_trade(
+                    ticker=sym,
+                    side="SELL",
+                    quantity=qty,
+                    price=price,
+                    price_source=str(item.get("price_source") or "CLOSING_PRICE"),
+                    market_status=str(item.get("market_status") or "CLOSED"),
+                    apply_charges=True,
+                )
+            except ValueError:
+                continue
             executed_orders.append(order)
             cash = float(snapshot["cash_balance"])
             positions = snapshot.get("positions", {})
             charges = float(order.get("charges") or 0.0)
-            realized = float(order.get("realized_pnl") or est_pnl)
+            realized = float(order["realized_pnl"]) if order.get("realized_pnl") is not None else est_pnl
             tag = "PROFIT" if realized >= 0 else "LOSS"
             lesson = build_trade_lesson(sym, curr, realized, pnl_pct, held_mins, item)
             decisions.append(
@@ -449,15 +460,18 @@ def run_python_quant_cycle(
             ):
                 qty = 1
             if qty >= 1:
-                order, snapshot = store.execute_trade(
-                    ticker=sym,
-                    side="BUY",
-                    quantity=qty,
-                    price=price,
-                    price_source=str(item.get("price_source") or "CLOSING_PRICE"),
-                    market_status=str(item.get("market_status") or "CLOSED"),
-                    apply_charges=True,
-                )
+                try:
+                    order, snapshot = store.execute_trade(
+                        ticker=sym,
+                        side="BUY",
+                        quantity=qty,
+                        price=price,
+                        price_source=str(item.get("price_source") or "CLOSING_PRICE"),
+                        market_status=str(item.get("market_status") or "CLOSED"),
+                        apply_charges=True,
+                    )
+                except ValueError:
+                    continue
                 executed_orders.append(order)
                 cash = float(snapshot["cash_balance"])
                 positions = snapshot.get("positions", {})
