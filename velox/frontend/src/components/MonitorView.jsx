@@ -146,8 +146,9 @@ export default function MonitorView({
               <div>
                 <div className="flex items-baseline gap-2">
                   <span className="text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
-                    <AnimatedNumber value={g.total_calls ?? 0} decimals={0} />
+                    <AnimatedNumber value={g.total_calls ?? 0} decimals={0} currency={false} />
                   </span>
+                  <span className="text-xs text-slate-500">calls</span>
                   <span className="text-xs font-mono font-semibold text-[#0066FF]">
                     {g.success_rate_pct ?? 100}% OK
                   </span>

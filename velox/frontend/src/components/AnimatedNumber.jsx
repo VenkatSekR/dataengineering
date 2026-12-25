@@ -6,6 +6,7 @@ export default function AnimatedNumber({
   market = 'IN',
   signed = false,
   decimals = 2,
+  currency = true,
   className = '',
 }) {
   const target = Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -49,7 +50,9 @@ export default function AnimatedNumber({
 
   return (
     <span className={`tabular-nums ${className}`}>
-      {formatCurrency(displayValue, { market, signed, decimals })}
+      {currency
+        ? formatCurrency(displayValue, { market, signed, decimals })
+        : Math.round(displayValue).toLocaleString('en-IN')}
     </span>
   );
 }
