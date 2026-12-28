@@ -23,15 +23,15 @@ logger = logging.getLogger("velox.agent.research")
 
 DEFAULT_ARENA_WATCHLIST = [
     "RELIANCE.NS",
-    "TCS.NS",
     "INFY.NS",
     "HDFCBANK.NS",
     "TATAMOTORS.NS",
     "ICICIBANK.NS",
     "SBIN.NS",
-    "BHARTIARTL.NS",
     "ITC.NS",
-    "ATHERENERG.NS",
+    "BEL.NS",
+    "NTPC.NS",
+    "TATAPOWER.NS",
 ]
 
 DEFAULT_US_ARENA_WATCHLIST = [
@@ -40,11 +40,13 @@ DEFAULT_US_ARENA_WATCHLIST = [
     "TSLA",
     "MSFT",
     "AMZN",
-    "GOOGL",
-    "META",
-    "AMD",
-    "NFLX",
     "PLTR",
+    "AMD",
+    "SOFI",
+    "INTC",
+    "BAC",
+    "F",
+    "PFE",
 ]
 
 

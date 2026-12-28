@@ -148,25 +148,41 @@ class PortfolioStore:
     def intraday_leverage(self) -> float:
         return 4.0 if self._currency_symbol == "$" else 5.0
 
+    def _supports_fractional(self) -> bool:
+        return self._currency_symbol == "$"
+
+    def _normalize_qty(self, raw_qty: float) -> float | int:
+        val = float(raw_qty)
+        if self._supports_fractional():
+            q = round(val, 4)
+            if q < 0.001:
+                raise ValueError("US order quantity must be at least 0.001 shares.")
+            return int(q) if abs(q - round(q)) < 1e-6 else q
+        if abs(val - round(val)) > 1e-6:
+            raise ValueError("Indian NSE orders require whole share quantities (>= 1).")
+        q_int = int(round(val))
+        if q_int < 1:
+            raise ValueError("Quantity must be at least 1 share.")
+        return q_int
+
     def execute_trade(
         self,
         ticker: str,
         side: Literal["BUY", "SELL"],
-        quantity: int,
+        quantity: float,
         price: float,
         price_source: str = "LIVE_MARKET",
         market_status: str = "OPEN",
         apply_charges: bool = False,
         product: Literal["DELIVERY", "INTRADAY"] = "DELIVERY",
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        if quantity <= 0:
-            raise ValueError("Quantity must be at least 1 share.")
+        qty = self._normalize_qty(quantity)
         if price <= 0:
             raise ValueError("Invalid market price for order execution.")
 
         prod: Literal["DELIVERY", "INTRADAY"] = "INTRADAY" if str(product).upper() == "INTRADAY" else "DELIVERY"
         unit_price = round(float(price), 2)
-        order_total = round(unit_price * quantity, 2)
+        order_total = round(unit_price * qty, 2)
         charges = (
             calculate_trade_charges(side, order_total, self._currency_symbol, product=prod)
             if apply_charges
@@ -207,10 +223,10 @@ class PortfolioStore:
                         )
                     self._data["cash_balance"] = round(max(0.0, cash - total_debit), 2)
                     if existing:
-                        old_qty = int(existing["quantity"])
+                        old_qty = float(existing["quantity"])
                         old_avg = float(existing["avg_entry_price"])
                         old_margin = float(existing["margin_blocked"])
-                        new_qty = old_qty + quantity
+                        new_qty = self._normalize_qty(old_qty + qty)
                         existing["quantity"] = new_qty
                         existing["avg_entry_price"] = round(((old_qty * old_avg) + order_total) / new_qty, 2)
                         existing["margin_blocked"] = round(old_margin + margin_req, 2)
@@ -219,7 +235,7 @@ class PortfolioStore:
                         intraday_positions[ticker] = {
                             "ticker": ticker,
                             "direction": direction,
-                            "quantity": quantity,
+                            "quantity": qty,
                             "avg_entry_price": unit_price,
                             "margin_blocked": margin_req,
                             "leverage": leverage,
@@ -227,33 +243,34 @@ class PortfolioStore:
                             "updated_at": now,
                         }
                 else:
-                    held_qty = int(existing["quantity"])
-                    if quantity > held_qty:
+                    held_qty = float(existing["quantity"])
+                    if qty > held_qty + 1e-6:
                         raise ValueError(
-                            f"Cannot {side} {quantity} intraday shares while holding {held_qty} {existing_dir} "
+                            f"Cannot {side} {qty} intraday shares while holding {held_qty} {existing_dir} "
                             f"shares of {ticker}. Close existing position first."
                         )
+                    eff_qty = min(qty, held_qty)
                     direction = str(existing_dir)
                     avg_entry = float(existing["avg_entry_price"])
                     total_margin = float(existing["margin_blocked"])
+                    remaining_raw = round(held_qty - eff_qty, 4)
                     released_margin = (
-                        round(total_margin * (quantity / held_qty), 2)
-                        if quantity < held_qty
+                        round(total_margin * (eff_qty / held_qty), 2)
+                        if remaining_raw > 1e-6
                         else total_margin
                     )
                     margin_used = round(released_margin, 2)
                     gross_pnl = (
-                        (unit_price - avg_entry) * quantity
+                        (unit_price - avg_entry) * eff_qty
                         if direction == "LONG"
-                        else (avg_entry - unit_price) * quantity
+                        else (avg_entry - unit_price) * eff_qty
                     )
                     realized_pnl = round(gross_pnl - charges, 2)
                     self._data["cash_balance"] = round(max(0.0, cash + released_margin + realized_pnl), 2)
-                    remaining_qty = held_qty - quantity
-                    if remaining_qty == 0:
+                    if remaining_raw <= 1e-6:
                         del intraday_positions[ticker]
                     else:
-                        existing["quantity"] = remaining_qty
+                        existing["quantity"] = int(remaining_raw) if abs(remaining_raw - round(remaining_raw)) < 1e-6 else remaining_raw
                         existing["margin_blocked"] = round(max(0.0, total_margin - released_margin), 2)
                         existing["updated_at"] = now
 
@@ -267,9 +284,9 @@ class PortfolioStore:
                 new_cash = round(max(0.0, cash - total_debit), 2)
                 existing = positions.get(ticker)
                 if existing:
-                    old_qty = int(existing["quantity"])
+                    old_qty = float(existing["quantity"])
                     old_avg = float(existing["avg_buy_price"])
-                    new_qty = old_qty + quantity
+                    new_qty = self._normalize_qty(old_qty + qty)
                     new_avg = round(((old_qty * old_avg) + order_total) / new_qty, 2)
                     existing["quantity"] = new_qty
                     existing["avg_buy_price"] = new_avg
@@ -277,7 +294,7 @@ class PortfolioStore:
                 else:
                     positions[ticker] = {
                         "ticker": ticker,
-                        "quantity": quantity,
+                        "quantity": qty,
                         "avg_buy_price": unit_price,
                         "date": now,
                         "updated_at": now,
@@ -286,20 +303,21 @@ class PortfolioStore:
 
             elif side == "SELL":
                 existing = positions.get(ticker)
-                held_qty = int(existing["quantity"]) if existing else 0
-                if not existing or held_qty < quantity:
+                held_qty = float(existing["quantity"]) if existing else 0.0
+                if not existing or qty > held_qty + 1e-6:
                     raise ValueError(
-                        f"Insufficient holdings: cannot sell {quantity} shares of {ticker} (holding {held_qty})."
+                        f"Insufficient holdings: cannot sell {qty} shares of {ticker} (holding {held_qty})."
                     )
+                eff_qty = min(qty, held_qty)
                 avg_buy = float(existing["avg_buy_price"])
-                realized_pnl = round(((unit_price - avg_buy) * quantity) - charges, 2)
-                new_cash = round(max(0.0, cash + order_total - charges), 2)
-                remaining_qty = held_qty - quantity
+                realized_pnl = round(((unit_price - avg_buy) * eff_qty) - charges, 2)
+                new_cash = round(max(0.0, cash + (unit_price * eff_qty) - charges), 2)
+                remaining_raw = round(held_qty - eff_qty, 4)
 
-                if remaining_qty == 0:
+                if remaining_raw <= 1e-6:
                     del positions[ticker]
                 else:
-                    existing["quantity"] = remaining_qty
+                    existing["quantity"] = int(remaining_raw) if abs(remaining_raw - round(remaining_raw)) < 1e-6 else remaining_raw
                     existing["updated_at"] = now
 
                 self._data["cash_balance"] = new_cash
@@ -312,7 +330,7 @@ class PortfolioStore:
                 "side": side,
                 "product": prod,
                 "direction": direction,
-                "quantity": quantity,
+                "quantity": qty,
                 "price": unit_price,
                 "total": order_total,
                 "margin_used": round(margin_used, 2),
@@ -340,8 +358,8 @@ class PortfolioStore:
         with self._lock:
             open_items = list(self._data.get("intraday_positions", {}).items())
             for ticker, pos in open_items:
-                qty = int(pos.get("quantity") or 0)
-                if qty <= 0:
+                qty = float(pos.get("quantity") or 0)
+                if qty <= 1e-6:
                     continue
                 direction = str(pos.get("direction", "LONG"))
                 close_side: Literal["BUY", "SELL"] = "SELL" if direction == "LONG" else "BUY"

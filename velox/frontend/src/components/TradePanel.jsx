@@ -71,14 +71,28 @@ export default function TradePanel({
     return round2(brok + stt + exch + gst + stamp);
   };
 
-  let maxMarginQty = price > 0 ? Math.floor((cashBalance * leverage) / price) : 0;
-  if (isIntraday && maxMarginQty > 0) {
-    while (
-      maxMarginQty > 0 &&
-      round2(round2(maxMarginQty * price) / leverage) + calcEstCharges(maxMarginQty) >
-        cashBalance + 0.001
-    ) {
-      maxMarginQty -= 1;
+  let maxMarginQty = 0;
+  if (price > 0) {
+    if (isUS) {
+      maxMarginQty = Math.floor(((cashBalance * leverage) / price) * 1000) / 1000;
+      while (
+        maxMarginQty > 0 &&
+        round2(round2(maxMarginQty * price) / leverage) + calcEstCharges(maxMarginQty) >
+          cashBalance + 0.001
+      ) {
+        maxMarginQty = Math.max(0, Math.floor((maxMarginQty - 0.001) * 1000) / 1000);
+      }
+    } else {
+      maxMarginQty = Math.floor((cashBalance * leverage) / price);
+      if (isIntraday && maxMarginQty > 0) {
+        while (
+          maxMarginQty > 0 &&
+          round2(round2(maxMarginQty * price) / leverage) + calcEstCharges(maxMarginQty) >
+            cashBalance + 0.001
+        ) {
+          maxMarginQty -= 1;
+        }
+      }
     }
   }
   const maxAllowedQty = isClosingOrCovering ? heldQty : maxMarginQty;
@@ -89,22 +103,24 @@ export default function TradePanel({
     }
   }, [symbol, side, product, heldQty, isClosingOrCovering]);
 
-  const parsedQty = Math.max(0, Math.floor(Number(qtyInput) || 0));
+  const parsedQty = isUS
+    ? Math.max(0, Math.round((Number(qtyInput) || 0) * 10000) / 10000)
+    : Math.max(0, Math.floor(Number(qtyInput) || 0));
   const orderTotal = round2(parsedQty * price);
   const marginRequired = isIntraday ? round2(orderTotal / leverage) : orderTotal;
   const estCharges = calcEstCharges(parsedQty);
 
   const isBuy = side === 'BUY';
   const exceedsMargin = !isClosingOrCovering && marginRequired + estCharges > cashBalance + 0.001;
-  const exceedsShares = isClosingOrCovering && parsedQty > heldQty;
-  const invalidQty = parsedQty <= 0;
+  const exceedsShares = isClosingOrCovering && parsedQty > heldQty + 1e-6;
+  const invalidQty = isUS ? parsedQty < 0.001 : parsedQty <= 0;
   const noPrice = price <= 0;
 
   let validationError = '';
   if (noPrice) {
     validationError = 'Waiting for live quote price.';
   } else if (invalidQty) {
-    validationError = 'Enter at least 1 share.';
+    validationError = isUS ? 'Enter at least 0.001 shares.' : 'Enter at least 1 share.';
   } else if (exceedsMargin) {
     validationError = `Requires ${formatCurrency(marginRequired + estCharges, { market })} margin; available ${formatCurrency(cashBalance, { market })}.`;
   } else if (exceedsShares) {
@@ -116,8 +132,13 @@ export default function TradePanel({
 
   const handleQuickFill = (pct) => {
     const cap = isClosingOrCovering ? heldQty : maxMarginQty;
-    const target = Math.floor(cap * pct);
-    setQtyInput(String(Math.max(target, cap > 0 ? 1 : 0)));
+    if (isUS) {
+      const target = Math.floor(cap * pct * 1000) / 1000;
+      setQtyInput(String(Math.max(target, cap > 0 ? 0.001 : 0)));
+    } else {
+      const target = Math.floor(cap * pct);
+      setQtyInput(String(Math.max(target, cap > 0 ? 1 : 0)));
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -214,10 +235,10 @@ export default function TradePanel({
             <FloatingInput
               id="qty-input"
               type="number"
-              inputMode="numeric"
-              min="1"
-              step="1"
-              label="Shares (Qty)"
+              inputMode={isUS ? 'decimal' : 'numeric'}
+              min={isUS ? '0.001' : '1'}
+              step={isUS ? 'any' : '1'}
+              label={isUS ? 'Shares (Fractional OK)' : 'Shares (Qty)'}
               value={qtyInput}
               onChange={(e) => setQtyInput(e.target.value)}
               rightAddon={isClosingOrCovering ? `Open ${heldQty}` : `Max ${maxAllowedQty}`}

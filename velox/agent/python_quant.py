@@ -13,14 +13,16 @@ from .risk_rules import (
     INTRADAY_STOP_LOSS_PCT,
     INTRADAY_TARGET_PCT,
     MAX_BUY_RSI,
-    MAX_POSITION_WEIGHT,
     MIN_HOLD_MINUTES,
     REENTRY_COOLDOWN_MINUTES,
     build_trade_lesson,
+    calc_order_quantity,
     cash_reserve_pct,
     compute_daily_pnl_pct,
     compute_total_equity_from_snapshot,
+    effective_position_weight,
     fmt_signed_curr,
+    is_micro_account,
     minutes_since,
     recent_sell_cooldown_map,
 )
@@ -111,10 +113,12 @@ def _run_python_intraday_cycle(
     lev = store.intraday_leverage()
 
     quote_map = {item["symbol"]: item for item in research_items}
-    total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, lev)
-    max_margin_per_stock = total_equity * MAX_POSITION_WEIGHT
-    min_cash_reserve = total_equity * cash_reserve_pct(market_regime)
     mkt_str = "US" if curr == "$" else "IN"
+    is_us = curr == "$"
+    total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, lev)
+    is_micro = is_micro_account(total_equity, mkt_str)
+    max_margin_per_stock = total_equity * effective_position_weight(total_equity, mkt_str)
+    min_cash_reserve = total_equity * cash_reserve_pct(market_regime, is_micro=is_micro)
     daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity, market=mkt_str)
     daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
     recent_cooldown = recent_sell_cooldown_map(orders_history)
@@ -134,7 +138,7 @@ def _run_python_intraday_cycle(
         if not item:
             continue
         price = float(item["price"])
-        qty = int(pos["quantity"])
+        qty = float(pos["quantity"])
         avg_entry = float(pos["avg_entry_price"])
         direction = str(pos.get("direction", "LONG"))
         pnl_pct = (
@@ -224,13 +228,23 @@ def _run_python_intraday_cycle(
             not daily_loss_halted
             and not in_cooldown
             and liquid_ok
-            and trades_opened < 2
+            and trades_opened < (3 if (is_micro and cash > total_equity * 0.50) else 2)
             and (want_long or want_short)
-            and deployable_cash > (price / lev)
+            and deployable_cash >= (1.0 / lev if is_us else (price / lev))
         ):
-            margin_budget = min(deployable_cash, max_margin_per_stock, total_equity * 0.14)
-            qty = int((margin_budget * lev) // price)
-            if qty >= 1:
+            margin_alloc = 0.28 if is_micro else 0.16
+            margin_budget = min(deployable_cash, max_margin_per_stock, total_equity * margin_alloc)
+            qty = calc_order_quantity(
+                margin_budget,
+                price,
+                fractional=is_us,
+                leverage=lev,
+                existing_pos=False,
+                deployable_cash=deployable_cash,
+                total_equity=total_equity,
+                is_micro=is_micro,
+            )
+            if qty > 0:
                 side: Literal["BUY", "SELL"] = "BUY" if want_long else "SELL"
                 direction = "LONG" if side == "BUY" else "SHORT"
                 try:
@@ -338,10 +352,12 @@ def run_python_quant_cycle(
     orders_history = snapshot.get("orders", [])
 
     quote_map = {item["symbol"]: item for item in research_items}
-    total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, store.intraday_leverage())
-    max_per_stock = total_equity * MAX_POSITION_WEIGHT
-    min_cash_reserve = total_equity * cash_reserve_pct(market_regime)
     mkt_str = "US" if curr == "$" else "IN"
+    is_us = curr == "$"
+    total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, store.intraday_leverage())
+    is_micro = is_micro_account(total_equity, mkt_str)
+    max_per_stock = total_equity * effective_position_weight(total_equity, mkt_str)
+    min_cash_reserve = total_equity * cash_reserve_pct(market_regime, is_micro=is_micro)
     daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity, market=mkt_str)
     daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
     recent_sell_mins = recent_sell_cooldown_map(orders_history)
@@ -361,7 +377,7 @@ def run_python_quant_cycle(
         if not item:
             continue
         price = float(item["price"])
-        qty = int(pos["quantity"])
+        qty = float(pos["quantity"])
         avg_buy = float(pos["avg_buy_price"])
         pnl_pct = ((price - avg_buy) / avg_buy) * 100 if avg_buy > 0 else 0.0
         est_pnl = (price - avg_buy) * qty
@@ -429,13 +445,14 @@ def run_python_quant_cycle(
         buy_alloc = 0.09 if is_extended else (0.12 if regime_name == "BEARISH" else 0.16)
 
         existing_pos = positions.get(sym)
-        current_value = int(existing_pos["quantity"]) * price if existing_pos else 0.0
+        current_value = float(existing_pos["quantity"]) * price if existing_pos else 0.0
         sold_ago = recent_sell_mins.get(sym)
         in_cooldown = sold_ago is not None and sold_ago < REENTRY_COOLDOWN_MINUTES
         rsi_ok = item.get("rsi_14") is None or float(item["rsi_14"]) <= MAX_BUY_RSI
         liquid_ok = bool(item.get("liquid", True))
         news_ok = str(item.get("news_risk") or "NEUTRAL") != "HIGH_RISK"
         deployable_cash = max(0.0, cash - min_cash_reserve)
+        eff_buy_alloc = 0.14 if is_extended else (0.18 if regime_name == "BEARISH" else (0.28 if is_micro else buy_alloc))
 
         if (
             not daily_loss_halted
@@ -444,22 +461,22 @@ def run_python_quant_cycle(
             and liquid_ok
             and news_ok
             and sc >= min_buy_score
-            and buys_this_cycle < max_buys_allowed
+            and buys_this_cycle < (3 if (is_micro and cash > total_equity * 0.50 and regime_name != "BEARISH") else max_buys_allowed)
             and current_value < max_per_stock * 0.85
-            and deployable_cash > price
+            and (deployable_cash >= 1.0 if is_us else deployable_cash > price)
         ):
-            budget = min(deployable_cash, max_per_stock - current_value, total_equity * buy_alloc)
-            qty = int(budget // price)
-            is_micro = (total_equity < 5000.0) if curr == "$" else (total_equity < 25000.0)
-            if (
-                qty == 0
-                and is_micro
-                and not existing_pos
-                and price <= deployable_cash
-                and price <= total_equity * 0.35
-            ):
-                qty = 1
-            if qty >= 1:
+            budget = min(deployable_cash, max_per_stock - current_value, total_equity * eff_buy_alloc)
+            qty = calc_order_quantity(
+                budget,
+                price,
+                fractional=is_us,
+                leverage=1.0,
+                existing_pos=bool(existing_pos),
+                deployable_cash=deployable_cash,
+                total_equity=total_equity,
+                is_micro=is_micro,
+            )
+            if qty > 0:
                 try:
                     order, snapshot = store.execute_trade(
                         ticker=sym,

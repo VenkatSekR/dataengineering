@@ -664,7 +664,7 @@ export default function App() {
           nextCash = Math.max(0, Math.round((nextCash - orderTotal) * 100) / 100);
           if (idx >= 0) {
             const cur = optimisticPositions[idx];
-            const newQty = cur.quantity + quantity;
+            const newQty = Math.round((cur.quantity + quantity) * 10000) / 10000;
             const newAvg =
               Math.round(((cur.quantity * cur.avg_buy_price + orderTotal) / newQty) * 100) / 100;
             optimisticPositions[idx] = {
@@ -691,8 +691,8 @@ export default function App() {
         } else if (side === 'SELL' && idx >= 0) {
           nextCash = Math.round((nextCash + orderTotal) * 100) / 100;
           const cur = optimisticPositions[idx];
-          const remaining = cur.quantity - quantity;
-          if (remaining <= 0) {
+          const remaining = Math.round((cur.quantity - quantity) * 10000) / 10000;
+          if (remaining <= 1e-6) {
             optimisticPositions.splice(idx, 1);
           } else {
             optimisticPositions[idx] = {

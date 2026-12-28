@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 IST = timezone(timedelta(hours=5, minutes=30))
 US_ET = ZoneInfo("America/New_York")
 
-MAX_POSITION_WEIGHT = 0.20      # Max 20% of equity per stock (15-20% band)
+MAX_POSITION_WEIGHT = 0.20      # Max 20% of equity per stock (35% for micro accounts <= ₹25K / $500)
+MICRO_POSITION_WEIGHT = 0.35
 DEFAULT_STOP_LOSS_PCT = -4.0    # Fixed stop-loss in 3-5% range
 DEFAULT_TARGET_PCT = 8.5        # >= 1:2 Risk-to-Reward target (+8.5% vs -4.0% SL)
 DAILY_LOSS_LIMIT_PCT = -2.5     # Stop all new buys if day drawdown <= -2.5%
@@ -22,6 +23,45 @@ INTRADAY_MIN_HOLD_MINUTES = 15       # Fast Intraday hold window
 INTRADAY_REENTRY_COOLDOWN_MINUTES = 15
 
 
+def is_micro_account(total_equity: float, market: str = "IN") -> bool:
+    is_us = str(market).upper() == "US"
+    return total_equity <= (500.0 if is_us else 25000.0)
+
+
+def effective_position_weight(total_equity: float, market: str = "IN") -> float:
+    return MICRO_POSITION_WEIGHT if is_micro_account(total_equity, market) else MAX_POSITION_WEIGHT
+
+
+def calc_order_quantity(
+    margin_budget: float,
+    price: float,
+    *,
+    fractional: bool,
+    leverage: float = 1.0,
+    existing_pos: bool = False,
+    deployable_cash: float = 0.0,
+    total_equity: float = 0.0,
+    is_micro: bool = False,
+) -> float | int:
+    """Compute share qty (fractional down to 0.001 for US, whole shares for IN NSE)."""
+    if price <= 0 or margin_budget <= 0:
+        return 0
+    notional_budget = margin_budget * leverage
+    if fractional:
+        if notional_budget < 1.0:
+            return 0
+        raw_qty = round(notional_budget / price, 4)
+        if raw_qty < 0.001:
+            return 0
+        return int(raw_qty) if abs(raw_qty - round(raw_qty)) < 1e-6 else raw_qty
+    qty = int(notional_budget // price)
+    if qty == 0 and is_micro and not existing_pos:
+        one_share_margin = price / max(1.0, leverage)
+        if one_share_margin <= deployable_cash and one_share_margin <= total_equity * 0.45:
+            qty = 1
+    return qty
+
+
 def compute_total_equity_from_snapshot(
     snapshot: dict[str, Any],
     quote_map: dict[str, dict[str, Any]],
@@ -30,12 +70,12 @@ def compute_total_equity_from_snapshot(
     """Compute live total equity across cash, delivery holdings, and intraday margin+P&L."""
     cash = float(snapshot.get("cash_balance") or 0.0)
     delivery_mv = sum(
-        int(pos["quantity"]) * float(quote_map.get(sym, {}).get("price", pos["avg_buy_price"]))
+        float(pos["quantity"]) * float(quote_map.get(sym, {}).get("price", pos["avg_buy_price"]))
         for sym, pos in (snapshot.get("positions") or {}).items()
     )
     intraday_eq = 0.0
     for sym, pos in (snapshot.get("intraday_positions") or {}).items():
-        qty = int(pos.get("quantity") or 0)
+        qty = float(pos.get("quantity") or 0)
         avg = float(pos.get("avg_entry_price") or 0.0)
         lev = float(pos.get("leverage") or default_leverage)
         margin = float(pos.get("margin_blocked") or ((qty * avg) / lev))
@@ -102,12 +142,12 @@ def compute_daily_pnl_pct(
     for sym, pos in (snapshot.get("positions") or {}).items():
         if not _opened_today(pos.get("date") or pos.get("updated_at")):
             continue
-        qty = int(pos.get("quantity") or 0)
+        qty = float(pos.get("quantity") or 0)
         avg_buy = float(pos.get("avg_buy_price") or 0.0)
         cur_px = float(quote_map.get(sym, {}).get("price", avg_buy))
         unrealized_today += (cur_px - avg_buy) * qty
     for sym, pos in (snapshot.get("intraday_positions") or {}).items():
-        qty = int(pos.get("quantity") or 0)
+        qty = float(pos.get("quantity") or 0)
         avg_entry = float(pos.get("avg_entry_price") or 0.0)
         cur_px = float(quote_map.get(sym, {}).get("price", avg_entry))
         if pos.get("direction", "LONG") == "LONG":
@@ -133,14 +173,14 @@ def recent_sell_cooldown_map(orders_history: list[dict[str, Any]]) -> dict[str, 
     return recent
 
 
-def cash_reserve_pct(market_regime: dict[str, Any] | None) -> float:
+def cash_reserve_pct(market_regime: dict[str, Any] | None, is_micro: bool = False) -> float:
     """Hold larger cash buffer when setups/market regime are unclear or bearish."""
     regime = str((market_regime or {}).get("regime") or "NEUTRAL").upper()
     if regime == "BEARISH":
-        return 0.25
+        return 0.18 if is_micro else 0.25
     if regime == "BULLISH":
-        return 0.10
-    return 0.15
+        return 0.06 if is_micro else 0.10
+    return 0.10 if is_micro else 0.15
 
 
 def build_trade_lesson(

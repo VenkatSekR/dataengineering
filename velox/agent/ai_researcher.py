@@ -24,14 +24,16 @@ from .risk_rules import (
     INTRADAY_TARGET_PCT,
     MAX_BUY_DAY_CHG_PCT,
     MAX_BUY_RSI,
-    MAX_POSITION_WEIGHT,
     MIN_HOLD_MINUTES,
     REENTRY_COOLDOWN_MINUTES,
     build_trade_lesson,
+    calc_order_quantity,
     cash_reserve_pct,
     compute_daily_pnl_pct,
     compute_total_equity_from_snapshot,
+    effective_position_weight,
     fmt_signed_curr,
+    is_micro_account,
     minutes_since,
     recent_sell_cooldown_map,
 )
@@ -133,34 +135,58 @@ def _build_gemini_prompt(
     price_source = str(research_items[0].get("price_source") or "LIVE_MARKET") if research_items else "LIVE_MARKET"
     market_status = str(research_items[0].get("market_status") or "OPEN") if research_items else "OPEN"
 
-    compact_market = [
-        {
-            "symbol": item["symbol"],
-            "name": item["name"],
-            "sector": item.get("sector"),
-            ("price_usd" if is_us else "price_inr"): item["price"],
-            "day_change_pct": item.get("day_change_percent"),
-            "ema_20": item.get("ema_20"),
-            "ema_50": item.get("ema_50"),
-            "sma_200": item.get("sma_200"),
-            "vwap": item.get("vwap"),
-            "above_vwap": item.get("above_vwap"),
-            "rsi_14": item.get("rsi_14"),
-            "mom_5d_pct": item.get("momentum_5d_pct"),
-            "mom_20d_pct": item.get("momentum_20d_pct"),
-            "volume_ratio": item.get("volume_ratio"),
-            "liquid": item.get("liquid", True),
-            "news_risk": item.get("news_risk", "NEUTRAL"),
-            "pe_ratio": item.get("pe_ratio"),
-            "high_52w": item.get("high_52w"),
-            "low_52w": item.get("low_52w"),
-            "headlines": item.get("headlines", [])[:3],
-        }
-        for item in research_items
-    ]
+    compact_market = []
+    for item in research_items:
+        px = float(item["price"])
+        rsi_v = float(item.get("rsi_14") or 50.0)
+        d_chg = float(item.get("day_change_percent") or 0.0)
+        e20 = float(item.get("ema_20") or item.get("sma_20") or px)
+        e50 = float(item.get("ema_50") or item.get("sma_50") or e20)
+        s200 = float(item.get("sma_200") or e50)
+        abv_vwap = bool(item.get("above_vwap", True))
+        vol_r = float(item.get("volume_ratio") or 1.0)
+        mom5 = float(item.get("momentum_5d_pct") or 0.0)
+        liq = bool(item.get("liquid", True))
+        n_risk = str(item.get("news_risk") or "NEUTRAL")
+
+        buy_ok = (
+            liq
+            and n_risk != "HIGH_RISK"
+            and rsi_v <= MAX_BUY_RSI
+            and d_chg <= MAX_BUY_DAY_CHG_PCT
+            and not (mom5 > 2.0 and vol_r < 0.70)
+            and (is_intraday or px >= s200 or e20 >= e50)
+        )
+        short_ok = is_intraday and liq and (not abv_vwap) and (rsi_v >= 30.0)
+        compact_market.append(
+            {
+                "symbol": item["symbol"],
+                "name": item["name"],
+                "sector": item.get("sector"),
+                ("price_usd" if is_us else "price_inr"): item["price"],
+                "day_change_pct": item.get("day_change_percent"),
+                "ema_20": item.get("ema_20"),
+                "ema_50": item.get("ema_50"),
+                "sma_200": item.get("sma_200"),
+                "vwap": item.get("vwap"),
+                "above_vwap": abv_vwap,
+                "rsi_14": item.get("rsi_14"),
+                "mom_5d_pct": item.get("momentum_5d_pct"),
+                "mom_20d_pct": item.get("momentum_20d_pct"),
+                "volume_ratio": item.get("volume_ratio"),
+                "liquid": liq,
+                "news_risk": n_risk,
+                "buy_eligible": buy_ok,
+                "short_eligible": short_ok,
+                "pe_ratio": item.get("pe_ratio"),
+                "high_52w": item.get("high_52w"),
+                "low_52w": item.get("low_52w"),
+                "headlines": item.get("headlines", [])[:3],
+            }
+        )
     held_summary = {}
     for sym, pos in positions.items():
-        qty = int(pos["quantity"])
+        qty = float(pos["quantity"])
         if is_intraday:
             avg_buy = float(pos.get("avg_entry_price") or pos.get("avg_buy_price") or 0.0)
             direction = str(pos.get("direction", "LONG"))
@@ -200,11 +226,13 @@ def _build_gemini_prompt(
         if market_regime
         else "NEUTRAL"
     )
-    reserve_pct = int(cash_reserve_pct(market_regime) * 100)
-    is_micro = (total_equity < 5000.0) if is_us else (total_equity < 25000.0)
-    max_single_cap = total_equity * (0.35 if is_micro else MAX_POSITION_WEIGHT)
+    is_micro = is_micro_account(total_equity, market)
+    reserve_pct = int(cash_reserve_pct(market_regime, is_micro=is_micro) * 100)
+    pos_weight = effective_position_weight(total_equity, market)
+    max_single_cap = total_equity * (0.45 if (is_micro and is_intraday) else pos_weight)
     deployable_cash_est = max(0.0, cash_balance - total_equity * (reserve_pct / 100.0))
-    max_afford_px = round(min(deployable_cash_est, max_single_cap), 2)
+    max_afford_px = round(min(deployable_cash_est, max_single_cap) * (lev if is_intraday else 1.0), 2)
+    cash_pct = round((cash_balance / total_equity) * 100, 1) if total_equity > 0 else 100.0
     lessons_block = (
         f"Recent Self-Review Lessons (do NOT repeat past mistakes): {json.dumps(lessons[:6])}\n"
         if lessons
@@ -212,21 +240,40 @@ def _build_gemini_prompt(
     )
     session_note = (
         f"Session: {market_status} ({price_source}). During EXTENDED_HOURS / PRE_MARKET, "
-        "liquidity is thinner — be extra selective (<=10% allocation, max 1 buy)."
+        "liquidity is thinner — be extra selective (<=14% allocation, max 1-2 trades)."
         if price_source == "EXTENDED_HOURS"
         else f"Session: {market_status} ({price_source})."
     )
 
+    if is_us:
+        sizing_line = (
+            "Fractional US shares (>= 0.001 sh, min $1 order) are ENABLED — ALL US tickers fit regardless of share price! "
+            f"Target {'20-32%' if is_micro else '14-20%'} per stock."
+        )
+    else:
+        sizing_line = (
+            f"Whole-share NSE sizing: target stocks priced <= {curr}{max_afford_px:,.2f} notional so >= 1 whole share fits! "
+            f"Target {'22-35%' if is_micro else '14-20%'} margin/capital per stock."
+        )
+
+    deploy_directive = (
+        f"IMPORTANT CAPITAL UTILIZATION: You currently have {cash_pct:.1f}% idle cash ({curr}{cash_balance:,.2f}) "
+        f"and {len(held_summary)} open position(s). Actively scan ALL unheld tickers in the research list and propose "
+        "up to 2-3 high-probability BUY or Intraday MIS SHORT trades alongside reviewing held positions — do NOT only return HOLD for held stocks!"
+        if cash_pct > max(35.0, reserve_pct + 15.0)
+        else "5. Propose up to 2 high-conviction entries and justified exits."
+    )
+
     style_rules = (
-        f"PRODUCT MODE: INTRADAY MIS ({lev:.0f}x leverage, both LONG & SHORT allowed, auto square-off before close).\n"
-        f"- BUY opens a leveraged LONG (above VWAP, strong 20EMA>50EMA) OR covers an open SHORT.\n"
+        f"PRODUCT MODE: INTRADAY MIS ({lev:.0f}x leverage, both LONG & SHORT allowed, auto square-off before close, ₹0 DP fee).\n"
+        f"- BUY opens a leveraged LONG (above VWAP, strong 20EMA>50EMA or oversold bounce) OR covers an open SHORT.\n"
         f"- SELL opens a leveraged SHORT (below VWAP, 20EMA<50EMA, bearish momentum) OR closes an open LONG.\n"
+        f"- {sizing_line}\n"
         f"- Tight Risk: -{abs(INTRADAY_STOP_LOSS_PCT)}% SL vs +{INTRADAY_TARGET_PCT}% target (1:2.1+ R:R), "
         f"minimum {INTRADAY_MIN_HOLD_MINUTES}m hold unless SL hits."
         if is_intraday
         else (
-            f"3. Position Sizing & Whole Shares: Only BUY stocks priced <= {curr}{max_afford_px:,.2f} so at least 1 whole share fits! "
-            "Target 12-18% sizing (20% max, 35% max for 1 whole share on small accounts). Fixed -4.0% SL vs +8.5% target (1:2+ R:R).\n"
+            f"3. Position Sizing: {sizing_line} Fixed -4.0% SL vs +8.5% target (1:2+ R:R).\n"
             "4. Profit/Loss Honesty & Anti-Churn (Brokerage/STT/DP fees apply): Always verify `position_status` and `unrealized_pnl_pct`. "
             "NEVER say locking in gains if `position_status` is `IN_LOSS`. Do NOT sell positions held < 90m unless hitting stop-loss, "
             "and avoid micro-scalping < 1.5% gains."
@@ -234,24 +281,27 @@ def _build_gemini_prompt(
     )
 
     return (
-        f"You are Velox AI, an institutional {mkt_label} portfolio manager running a disciplined simulation.\n"
-        f"Cash: {curr}{cash_balance:,.2f} | Equity: {curr}{total_equity:,.2f} | Day P&L: {daily_pnl_pct:+.2f}% | "
-        f"Max 1-Share Price Affordable: {curr}{max_afford_px:,.2f} | {session_note}\n"
+        f"You are Velox AI, an institutional {mkt_label} portfolio manager optimizing risk-adjusted growth.\n"
+        f"Cash: {curr}{cash_balance:,.2f} ({cash_pct:.1f}% idle) | Equity: {curr}{total_equity:,.2f} | Day P&L: {daily_pnl_pct:+.2f}% | "
+        f"Max 1-Order Notional: {curr}{max_afford_px:,.2f} | {session_note}\n"
         f"Market Regime: {regime_txt}\n"
         f"Current Open Positions (with live P&L): {json.dumps(held_summary)}\n"
         f"{lessons_block}"
         f"Live {mkt_label} Market Research Data:\n{json.dumps(compact_market, indent=2)}\n\n"
         "STRICT TRADING PLAYBOOK:\n"
         "1. Market Regime & Cash Buffer: Respect the benchmark regime. Keep >= "
-        f"{reserve_pct}% cash buffer when setups are unclear or BEARISH.\n"
+        f"{reserve_pct}% cash buffer.\n"
         "2. Trend + Momentum + VWAP + Volume + Liquidity: Prefer stocks with 20 EMA > 50 EMA and Price >= 200 SMA, "
-        "RSI <= 70 (or oversold bounce < 35), high volume confirmation (volume_ratio >= 1.1), price vs VWAP intraday, "
-        "liquid=true, and no HIGH_RISK negative news.\n"
+        "RSI <= 70 (or oversold bounce < 35), volume confirmation, price vs VWAP, liquid=true, and no HIGH_RISK negative news.\n"
+        "HARD ENTRY RULES (entries violating these are rejected): ONLY emit action='BUY' on unheld stocks where `buy_eligible` is true (`rsi_14 <= 70`). "
+        "ONLY emit action='SELL' (Intraday MIS SHORT) on unheld stocks where `short_eligible` is true (`above_vwap=false` and `rsi_14 >= 30`). "
+        "Pick your top 2-3 eligible candidates strictly from rows with `buy_eligible: true` or `short_eligible: true`!\n"
         f"{style_rules}\n"
-        "5. Propose at most 2 high-conviction entries (or HOLD cash if unclear) and justified exits.\n"
+        f"5. {deploy_directive}\n"
+        "Include decisions for all held tickers PLUS your top unheld watchlist opportunities.\n"
         "Return ONLY valid JSON matching this exact schema:\n"
         f'{{"decisions": [{{"ticker": "{sample_ticker}", "action": "BUY"|"SELL"|"HOLD", '
-        '"allocation_pct": 14, "confidence": 78, "thesis": "2-sentence research rationale", '
+        '"allocation_pct": 25, "confidence": 78, "thesis": "2-sentence research rationale", '
         '"risk_note": "1-sentence key risk"}]}'
     )
 
@@ -486,9 +536,11 @@ def run_ai_research_cycle(
     quote_map = {item["symbol"]: item for item in research_items}
 
     total_equity = compute_total_equity_from_snapshot(snapshot, quote_map, lev)
-    max_per_stock = total_equity * MAX_POSITION_WEIGHT
-    reserve_pct = cash_reserve_pct(market_regime)
+    is_micro = is_micro_account(total_equity, market)
+    max_per_stock = total_equity * effective_position_weight(total_equity, market)
+    reserve_pct = cash_reserve_pct(market_regime, is_micro=is_micro)
     min_cash_reserve = total_equity * reserve_pct
+    idle_cash_pct = (cash / total_equity) if total_equity > 0 else 1.0
     daily_pnl_pct = compute_daily_pnl_pct(snapshot, quote_map, total_equity, market=market)
     daily_loss_halted = daily_pnl_pct <= DAILY_LOSS_LIMIT_PCT
     recent_sell_mins = recent_sell_cooldown_map(orders_history)
@@ -591,12 +643,16 @@ def run_ai_research_cycle(
         risk_note = str(dec.get("risk_note") or "").strip()
         confidence = int(dec.get("confidence") or 65)
         is_extended = str(item.get("price_source") or "") == "EXTENDED_HOURS"
-        max_entries_allowed = 1 if (is_extended or regime_name == "BEARISH") else 2
-        alloc_cap = 10.0 if is_extended else (14.0 if regime_name == "BEARISH" else 18.0)
-        alloc_pct = min(alloc_cap, max(5.0, float(dec.get("allocation_pct") or 14.0))) / 100.0
+        max_entries_allowed = 1 if is_extended else (2 if regime_name == "BEARISH" else (3 if idle_cash_pct > 0.45 else 2))
+        alloc_cap = (
+            14.0
+            if is_extended
+            else (18.0 if regime_name == "BEARISH" else (32.0 if is_micro else 20.0))
+        )
+        alloc_pct = min(alloc_cap, max(8.0, float(dec.get("allocation_pct") or (25.0 if is_micro else 16.0)))) / 100.0
 
         executed = False
-        qty = 0
+        qty: float | int = 0
         charges = 0.0
         lesson: str | None = None
         stop_loss_px: float | None = None
@@ -613,7 +669,7 @@ def run_ai_research_cycle(
 
         if is_exit:
             pos = existing_pos
-            held_qty = int(pos["quantity"])
+            held_qty = float(pos["quantity"])
             avg_entry = float(pos.get("avg_entry_price") or pos.get("avg_buy_price") or price)
             pnl_pct = (
                 (((price - avg_entry) / avg_entry) if existing_dir == "LONG" else ((avg_entry - price) / avg_entry))
@@ -623,7 +679,13 @@ def run_ai_research_cycle(
             )
             held_mins = minutes_since(pos.get("updated_at") or pos.get("date"))
             sell_ratio = min(1.0, max(0.25, float(dec.get("allocation_pct") or 100) / 100.0))
-            planned_qty = held_qty if is_intraday else max(1, min(held_qty, int(round(held_qty * sell_ratio))))
+            if is_intraday:
+                planned_qty: float | int = held_qty
+            elif is_us:
+                raw_part = round(held_qty * sell_ratio, 4)
+                planned_qty = held_qty if raw_part >= held_qty - 1e-4 else max(0.001, raw_part)
+            else:
+                planned_qty = max(1, min(int(held_qty), int(round(held_qty * sell_ratio))))
             est_realized = (
                 (price - avg_entry) * planned_qty
                 if existing_dir == "LONG"
@@ -738,23 +800,21 @@ def run_ai_research_cycle(
                 current_deployed = (
                     float(existing_pos.get("margin_blocked") or 0.0)
                     if (existing_pos and is_intraday)
-                    else (int(existing_pos["quantity"]) * price if existing_pos else 0.0)
+                    else (float(existing_pos["quantity"]) * price if existing_pos else 0.0)
                 )
                 remaining_cap = max(0.0, max_per_stock - current_deployed)
                 budget = min(deployable_cash, remaining_cap, total_equity * alloc_pct)
-                notional_budget = budget * (lev if is_intraday else 1.0)
-                qty = int(notional_budget // price)
-                is_micro = (total_equity < 5000.0) if is_us else (total_equity < 25000.0)
-                if (
-                    qty == 0
-                    and not is_intraday
-                    and is_micro
-                    and not existing_pos
-                    and price <= deployable_cash
-                    and price <= total_equity * 0.35
-                ):
-                    qty = 1
-                if qty >= 1:
+                qty = calc_order_quantity(
+                    budget,
+                    price,
+                    fractional=is_us,
+                    leverage=lev if is_intraday else 1.0,
+                    existing_pos=bool(existing_pos),
+                    deployable_cash=deployable_cash,
+                    total_equity=total_equity,
+                    is_micro=is_micro,
+                )
+                if qty > 0:
                     try:
                         order, snapshot = store.execute_trade(
                             ticker=sym,
@@ -791,8 +851,9 @@ def run_ai_research_cycle(
                         qty = 0
                 else:
                     action = "HOLD"
+                    notional_budget = round(budget * (lev if is_intraday else 1.0), 2)
                     thesis = (
-                        f"[Whole-share cap · 1 sh {curr}{price:.2f} > max budget {curr}{notional_budget:.2f}] {thesis}"
+                        f"[Budget cap · 1 sh {curr}{price:.2f} > max budget {curr}{notional_budget:.2f}] {thesis}"
                     )
 
         else:

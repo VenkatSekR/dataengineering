@@ -71,6 +71,11 @@ def configure_middleware(app: FastAPI, auth_manager: AuthManager) -> None:
         return response
 
 
+def _fmt_qty(val: float | int | None) -> float | int:
+    q = round(float(val or 0.0), 4)
+    return int(q) if abs(q - round(q)) < 1e-6 else q
+
+
 def enrich_portfolio(
     snapshot: dict,
     market_service: MarketDataService,
@@ -87,7 +92,7 @@ def enrich_portfolio(
     market_value = 0.0
 
     for ticker, pos in positions_dict.items():
-        qty = int(pos["quantity"])
+        qty = _fmt_qty(pos["quantity"])
         avg_price = float(pos["avg_buy_price"])
         quote = quotes.get(ticker)
         current_price = float(quote["price"]) if quote else avg_price
@@ -127,7 +132,7 @@ def enrich_portfolio(
     default_lev = 4.0 if str(market).upper() == "US" else 5.0
 
     for ticker, pos in intraday_dict.items():
-        qty = int(pos["quantity"])
+        qty = _fmt_qty(pos["quantity"])
         avg_entry = float(pos["avg_entry_price"])
         direction = str(pos.get("direction", "LONG"))
         leverage = float(pos.get("leverage", default_lev))
@@ -534,14 +539,14 @@ def _compute_simulation_analytics(
         equity_curve.append({"time": start_ts, "value": round(starting_balance, 2)})
 
         running_cash = starting_balance
-        held_qty: dict[str, int] = {}
+        held_qty: dict[str, float] = {}
         open_intraday: dict[str, dict] = {}
         last_price: dict[str, float] = {}
         prev_ts = start_ts
 
         for ord_item in chronological:
             sym = ord_item.get("ticker", "")
-            qty = int(ord_item.get("quantity") or 0)
+            qty = float(ord_item.get("quantity") or 0)
             px = float(ord_item.get("price") or 0.0)
             tot = float(ord_item.get("total") or 0.0)
             charges = float(ord_item.get("charges") or 0.0)
@@ -578,7 +583,7 @@ def _compute_simulation_analytics(
                     elif pos["qty"] > 0 and qty >= pos["qty"]:
                         margin_used = pos["margin"]
                     else:
-                        margin_used = round(pos["margin"] * (qty / max(1, pos["qty"])), 2)
+                        margin_used = round(pos["margin"] * (qty / max(1e-6, pos["qty"])), 2)
                     close_q = min(qty, pos["qty"])
                     fallback_rpnl = (
                         (px - pos["avg"]) * close_q
@@ -591,18 +596,18 @@ def _compute_simulation_analytics(
                         else fallback_rpnl
                     )
                     running_cash = max(0.0, running_cash + margin_used + rpnl)
-                    rem_q = max(0, pos["qty"] - qty)
-                    if rem_q == 0:
+                    rem_q = round(max(0.0, pos["qty"] - qty), 4)
+                    if rem_q <= 1e-6:
                         del open_intraday[sym]
                     else:
                         pos["qty"] = rem_q
                         pos["margin"] = max(0.0, pos["margin"] - margin_used)
             elif side == "BUY":
                 running_cash = max(0.0, running_cash - (tot + charges))
-                held_qty[sym] = held_qty.get(sym, 0) + qty
+                held_qty[sym] = round(held_qty.get(sym, 0.0) + qty, 4)
             elif side == "SELL":
                 running_cash = max(0.0, running_cash + (tot - charges))
-                held_qty[sym] = max(0, held_qty.get(sym, 0) - qty)
+                held_qty[sym] = round(max(0.0, held_qty.get(sym, 0.0) - qty), 4)
             if px > 0:
                 last_price[sym] = px
 

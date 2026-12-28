@@ -87,7 +87,7 @@ class ChangePinRequest(BaseModel):
 class TradeRequest(BaseModel):
     ticker: str = Field(..., min_length=1, max_length=32)
     side: Literal["BUY", "SELL"]
-    quantity: int = Field(..., ge=1, le=10_000_000)
+    quantity: float = Field(..., gt=0, le=10_000_000)
     product: Literal["DELIVERY", "INTRADAY"] = "DELIVERY"
 
 

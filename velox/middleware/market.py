@@ -253,6 +253,10 @@ POPULAR_US_UNIVERSE = US_PRESET_STOCKS + [
     {"symbol": "QQQ", "short": "QQQ", "name": "Invesco QQQ Trust"},
     {"symbol": "ARM", "short": "ARM", "name": "Arm Holdings plc"},
     {"symbol": "INTC", "short": "INTC", "name": "Intel Corporation"},
+    {"symbol": "SOFI", "short": "SOFI", "name": "SoFi Technologies, Inc."},
+    {"symbol": "BAC", "short": "BAC", "name": "Bank of America Corp."},
+    {"symbol": "F", "short": "F", "name": "Ford Motor Company"},
+    {"symbol": "PFE", "short": "PFE", "name": "Pfizer Inc."},
     {"symbol": "BRK-B", "short": "BRK-B", "name": "Berkshire Hathaway Inc."},
     {"symbol": "SFTBY", "short": "SFTBY", "name": "SoftBank Group Corp (ADR)"},
 ]
